@@ -10,8 +10,9 @@ truncated at the same time:
    `CONFIG_HARDENED_USERCOPY` (most distribution kernels) that is a kernel
    BUG: `usercopy: Kernel memory overwrite attempt detected to null address`.
 2. **Two writers of one freshly cloned block** can link one dirty record
-   twice into the parent's list (`list_add double add` with
-   `CONFIG_DEBUG_LIST`, otherwise a silently corrupted list).
+   twice into the parent's list: `list_add double add`, a kernel BUG with
+   `CONFIG_LIST_HARDENED` + `CONFIG_BUG_ON_DATA_CORRUPTION` (as here) or
+   `CONFIG_DEBUG_LIST`, otherwise a silently corrupted list.
 
 Seen in the field as `sed ... > file` crashing while a build tool
 (cp --reflink, Bun, copy_file_range) cloned blocks into the same file.
@@ -100,8 +101,8 @@ round's file content, and destroys the pool at exit. Needs root,
 ```sh
 nix run .#before          # master, unpatched: expect FAIL
 nix run .#after           # master, patched:   expect PASS
-nix run .#2.4-before      # zfs-2.4-release, unpatched
-nix run .#2.4-after       # zfs-2.4-release, patched
+nix run .#zfs24-before    # zfs-2.4-release, unpatched
+nix run .#zfs24-after     # zfs-2.4-release, patched
 ```
 
 Each app boots the VM (4 vCPUs, 4 GiB; `VM_CPUS`, `VM_MEM`), runs
@@ -119,7 +120,7 @@ nix run .#after -- stress 3600 copyrange   # sed + copy_file_range for 1 h
 nix run .#after -- zts                     # the two new ZTS tests
 ```
 
-`.#master-after-debug` and `.#2.4-after-debug` are the patched modules
+`.#master-after-debug` and `.#zfs24-after-debug` are the patched modules
 built with `--enable-debug` (ZFS assertions on). The `Justfile` has one
 recipe per command (`just --list`).
 

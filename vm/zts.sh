@@ -48,10 +48,11 @@ python3 "$STF_TOOLS/bin/test-runner.py" -c "$runfile" -T functional \
 # Verdict per named test: its "Test: .../NAME (...) ... [RESULT]" line.
 failed=0
 for t in "${tests[@]}"; do
-    grep -q "^Test: .*/$t (.*\[PASS\]" "$FILEDIR/zts.out" || failed=1
+    grep -q "Test: .*/$t (.*\[PASS\]" "$FILEDIR/zts.out" || failed=1
 done
 # The log of every test, minus its passing commands, for the serial log.
-find "$FILEDIR/test_results" -name merged | sort | while read -r f; do
+echo "nofill-zts: logs: $(find "$FILEDIR/test_results" -type f | wc -l) files"
+find "$FILEDIR/test_results" -type f -name merged | sort | while read -r f; do
     echo "--- $f"
     grep -v SUCCESS "$f" | tail -n 60
 done

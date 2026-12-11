@@ -1,4 +1,4 @@
-From cfdf42c3b657d4e170d847715c2c307f627114a6 Mon Sep 17 00:00:00 2001
+From 6dbd868509cc2f5860f1c49a8e7774f23fbfba94 Mon Sep 17 00:00:00 2001
 From: Mark Ruvald Pedersen <wabsie@gmail.com>
 Date: Fri, 11 Dec 2026 10:49:06 +0100
 Subject: [PATCH 2/2] dmu_buf_will_dirty: undirty only the clone's record
@@ -93,7 +93,7 @@ index 35ac4872a..c4c78601c 100644
  	functional/bootfs/bootfs_001_pos.ksh \
 diff --git a/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh
 new file mode 100755
-index 000000000..b0c6151d9
+index 000000000..9aa0181be
 --- /dev/null
 +++ b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh
 @@ -0,0 +1,111 @@
@@ -182,7 +182,7 @@ index 000000000..b0c6151d9
 +
 +typeset -i errs0=$(list_errors)
 +
-+for i in {1..10}; do
++for i in {1..50}; do
 +	typeset f=/$TESTPOOL/file.$i
 +	log_must cp $WORK/old $f
 +	log_must sync_pool $TESTPOOL
@@ -201,7 +201,7 @@ index 000000000..b0c6151d9
 +
 +log_must zpool export $TESTPOOL
 +log_must zpool import -d $WORK $TESTPOOL
-+for i in {1..10}; do
++for i in {1..50}; do
 +	log_must cmp /$TESTPOOL/file.$i $WORK/expect
 +done
 +log_must test $(list_errors) -eq $errs0

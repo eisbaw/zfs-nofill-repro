@@ -1,5 +1,5 @@
 # Recipes for the reproducer. VM names: master-before, master-after,
-# master-after-debug, 2.4-before, 2.4-after, 2.4-after-debug.
+# master-after-debug, zfs24-before, zfs24-after, zfs24-after-debug.
 # Heavy: building a VM compiles OpenZFS twice (userland and modules).
 
 # list recipes
