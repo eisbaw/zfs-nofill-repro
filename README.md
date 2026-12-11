@@ -11,8 +11,9 @@ truncated at the same time:
    BUG: `usercopy: Kernel memory overwrite attempt detected to null address`.
 2. **Two writers of one freshly cloned block** can link one dirty record
    twice into the parent's list: `list_add double add`, a kernel BUG with
-   `CONFIG_LIST_HARDENED` + `CONFIG_BUG_ON_DATA_CORRUPTION` (as here) or
-   `CONFIG_DEBUG_LIST`, otherwise a silently corrupted list.
+   `CONFIG_LIST_HARDENED` + `CONFIG_BUG_ON_DATA_CORRUPTION` (the test
+   kernel here has both) or `CONFIG_DEBUG_LIST`, otherwise a silently
+   corrupted list.
 
 Seen in the field as `sed ... > file` crashing while a build tool
 (cp --reflink, Bun, copy_file_range) cloned blocks into the same file.
@@ -20,6 +21,34 @@ Seen in the field as `sed ... > file` crashing while a build tool
 Everything here is pinned and builds with Nix: a QEMU/KVM VM with a stock
 nixpkgs kernel and upstream OpenZFS (master, zfs-2.4-release), each
 unpatched ("before") and with the patches in `patches/` ("after").
+
+![The two bugs: a clone then a truncate leaves a buffer without data; two writers of a cloned block link one record twice](doc/bugs.svg)
+
+### Hit by this?
+
+Symptoms: a kernel BUG `usercopy: Kernel memory overwrite attempt
+detected to null address` with `zfs_uiomove_iter` / `dmu_write_uio_dnode`
+/ `zfs_write` in the trace, `list_add double add` from `dbuf_dirty`, or
+writes failing with `EIO` on a healthy pool, all where files are cloned
+(reflink copies, `copy_file_range`) while being rewritten.
+
+Until a fixed release is out, `echo 0 >
+/sys/module/zfs/parameters/zfs_bclone_enabled` stops new clones:
+`copy_file_range` and `cp --reflink=auto` fall back to ordinary copies,
+`FICLONE` / `cp --reflink=always` fail. That avoids the trigger; it does
+not fix the code. Or build with the patches in `patches/`.
+
+### Terms
+
+- **txg** (transaction group): ZFS batches changes into txgs; txg N can be
+  open for new changes while txg N-1 is still being written to disk.
+- **dbuf**: ZFS's in-memory buffer for one block of a file (128 KiB with
+  the default recordsize).
+- **dirty record**: a dbuf's pending change for one txg. A dbuf can carry
+  records for two txgs at once (N-1 syncing, N open).
+- **`DB_NOFILL`**: dbuf state meaning "no data in memory; the newest
+  content is a block pointer in the dirty record" (a clone, or a Direct
+  I/O write). **`DB_UNCACHED`**: "not in memory; read it when needed".
 
 ## Results
 
@@ -147,6 +176,23 @@ first write into block 1 (offset 131072) is the one that crashes.
 
 Fix (patch 0001): `dbuf_free_range()` makes such a dbuf `DB_UNCACHED`. Its
 next read finds the pending free in `dbuf_read_hole()` and returns zeros.
+The code change, without its comment:
+
+```c
+ 		    db->db_state == DB_NOFILL ||
+ 		    db->db_state == DB_EVICTING) {
+ 			ASSERT0P(db->db.db_data);
++			if (db->db_state == DB_NOFILL) {
++				ASSERT(list_is_empty(&db->db_dirty_records) ||
++				    ((dbuf_dirty_record_t *)list_head(
++				    &db->db_dirty_records))->dr_txg < txg);
++				db->db_state = DB_UNCACHED;
++				DTRACE_SET_STATE(db, "freed a cloned block");
++			}
+ 			mutex_exit(&db->db_mtx);
+ 			continue;
+```
+
 That state is not new: `dbuf_free_range()` -> `dbuf_fix_old_data()` leaves
 a CACHED dbuf held only by older dirty records in it, and
 `dmu_buf_will_fill_flags()` / `dbuf_assign_arcbuf()` already turn a NOFILL
@@ -163,7 +209,22 @@ the same block, so both can see the clone record; the second undirties
 (frees) the first writer's new record while that writer is still linking
 it to the parent, gets the same address back from the kmem cache, and the
 record ends up in the parent's `dr_children` twice. Fix (patch 0002):
-undirty only if the record is still the clone's.
+undirty only if the record is still the clone's:
+
+```c
+ 	(void) dbuf_read(db, NULL, flags | DB_RF_MUST_SUCCEED);
+ 	if (undirty) {
++		dbuf_dirty_record_t *dr;
++
+ 		mutex_enter(&db->db_mtx);
+-		VERIFY(!dbuf_undirty(db, tx));
++		dr = dbuf_find_dirty_eq(db, tx->tx_txg);
++		if (dr != NULL && dr->dt.dl.dr_brtwrite)
++			VERIFY(!dbuf_undirty(db, tx));
+ 		mutex_exit(&db->db_mtx);
+ 	}
+ 	(void) dbuf_dirty(db, tx);
+```
 
 ## Reproducing
 
@@ -241,6 +302,7 @@ Both tests are in `tests/runfiles/linux.run` (they read
 | `vm/init.sh` | PID 1 of the guest |
 | `vm/run.sh` | host side: boot, log, verdict |
 | `vm/zts.sh` | runs ZTS tests with test-runner inside the guest |
+| `doc/bugs.svg` | the figure above |
 
 ## Limits
 

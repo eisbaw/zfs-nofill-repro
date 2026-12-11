@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="950" height="880" viewBox="0 0 950 880" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328">
+  <title>Two OpenZFS block-cloning bugs and their fixes</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/>
+    </marker>
+    <style>
+      .op   { fill: #f6f8fa; stroke: #8c959f; }
+      .st   { fill: #ffffff; stroke: #d0d7de; }
+      .bad  { fill: #ffebe9; stroke: #cf222e; }
+      .good { fill: #dafbe1; stroke: #1a7f37; }
+      .clone{ fill: #ddf4ff; stroke: #0969da; }
+      .h1   { font-size: 20px; font-weight: 700; }
+      .h2   { font-size: 16px; font-weight: 700; }
+      .b    { font-weight: 700; }
+      .sm   { font-size: 11.5px; fill: #57606a; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .red  { fill: #cf222e; }
+      .grn  { fill: #1a7f37; }
+      .blu  { fill: #0969da; }
+      .line { stroke: #57606a; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+
+  <!-- solid card so the figure reads the same on light and dark pages -->
+  <rect x="0" y="0" width="950" height="880" rx="12" fill="#ffffff"/>
+
+  <text x="25" y="38" class="h1">Two OpenZFS block-cloning bugs</text>
+  <text x="25" y="60" class="sm">A file block B is cloned (cp --reflink, copy_file_range) while another process truncates and writes the same file.</text>
+
+  <!-- ================= Bug 1 ================= -->
+  <text x="25" y="100" class="h2">Bug 1: a truncate right after a clone leaves the block's buffer without data</text>
+
+  <!-- step operation boxes -->
+  <g>
+    <rect x="25"  y="115" width="210" height="62" rx="6" class="op"/>
+    <text x="37" y="135" class="b">1 · txg N-1</text>
+    <text x="37" y="153">buffered write into B</text>
+    <text x="37" y="169" class="sm">still being synced to disk</text>
+
+    <rect x="255" y="115" width="210" height="62" rx="6" class="op"/>
+    <text x="267" y="135" class="b">2 · txg N</text>
+    <text x="267" y="153">clone into B</text>
+    <text x="267" y="169" class="sm">cp --reflink, copy_file_range</text>
+
+    <rect x="485" y="115" width="210" height="62" rx="6" class="op"/>
+    <text x="497" y="135" class="b">3 · txg N</text>
+    <text x="497" y="153">truncate over B</text>
+    <text x="497" y="169" class="sm">e.g. sed ... &gt; file (O_TRUNC)</text>
+
+    <rect x="715" y="115" width="210" height="62" rx="6" class="op"/>
+    <text x="727" y="135" class="b">4 · txg N</text>
+    <text x="727" y="153">partial write into B</text>
+    <text x="727" y="169" class="sm">sed's next 8 KiB write()</text>
+
+    <path d="M235,146 L253,146" class="line" marker-end="url(#arr)"/>
+    <path d="M465,146 L483,146" class="line" marker-end="url(#arr)"/>
+    <path d="M695,146 L713,146" class="line" marker-end="url(#arr)"/>
+  </g>
+
+  <!-- buffer state under each step -->
+  <g>
+    <text x="25" y="200" class="sm">in-memory buffer (dbuf) of B: state, and its pending changes per txg (dirty records)</text>
+
+    <rect x="25" y="210" width="210" height="110" rx="6" class="st"/>
+    <text x="37" y="232" class="b">CACHED</text>
+    <text x="37" y="249" class="sm">has the block's data</text>
+    <rect x="37" y="262" width="186" height="24" rx="4" class="op"/>
+    <text x="47" y="279" class="mono">N-1: data</text>
+
+    <rect x="255" y="210" width="210" height="110" rx="6" class="st"/>
+    <text x="267" y="232" class="b blu">NOFILL</text>
+    <text x="267" y="249" class="sm">data will come from the clone</text>
+    <rect x="267" y="258" width="186" height="24" rx="4" class="clone"/>
+    <text x="277" y="275" class="mono">N: clone pointer</text>
+    <rect x="267" y="288" width="186" height="24" rx="4" class="op"/>
+    <text x="277" y="305" class="mono">N-1: data</text>
+
+    <rect x="485" y="210" width="210" height="110" rx="6" class="bad"/>
+    <text x="497" y="232" class="b red">NOFILL (stale)</text>
+    <text x="497" y="249" class="sm">clone record dropped, state kept</text>
+    <rect x="497" y="258" width="186" height="24" rx="4" fill="#ffffff" stroke="#cf222e" stroke-dasharray="4 3"/>
+    <text x="507" y="275" class="mono red" text-decoration="line-through">N: clone pointer</text>
+    <rect x="497" y="288" width="186" height="24" rx="4" class="op"/>
+    <text x="507" y="305" class="mono">N-1: data (holds it)</text>
+
+    <rect x="715" y="210" width="210" height="110" rx="6" class="bad"/>
+    <text x="727" y="232" class="b red">read fails: EIO</text>
+    <text x="727" y="252">NOFILL, but no clone</text>
+    <text x="727" y="269">record to read from.</text>
+    <text x="727" y="291" class="sm">Buffer has no memory:</text>
+    <text x="727" y="307" class="mono">db_data == NULL</text>
+  </g>
+
+  <!-- outcomes -->
+  <path d="M820,320 L820,338 L247,338 L247,352" class="line" stroke="#cf222e" marker-end="url(#arr-red)"/>
+  <path d="M820,320 L820,352" class="line" stroke="#cf222e" marker-end="url(#arr-red)"/>
+  <g>
+    <rect x="25" y="355" width="445" height="62" rx="6" class="bad"/>
+    <text x="37" y="377" class="b">File still extends past B (e.g. truncate to 128K)</text>
+    <text x="37" y="396">The write's pre-read gets the EIO:</text>
+    <text x="37" y="411" class="mono">write(): Input/output error</text>
+
+    <rect x="485" y="355" width="440" height="62" rx="6" class="bad"/>
+    <text x="497" y="377" class="b">After a truncate to 0 (sed's case)</text>
+    <text x="497" y="396">The EIO is ignored; the data is copied to NULL:</text>
+    <text x="497" y="411" class="mono red">kernel BUG: usercopy: ... null address</text>
+  </g>
+
+  <!-- fix 1 -->
+  <rect x="25" y="432" width="900" height="66" rx="6" class="good"/>
+  <text x="37" y="455" class="b grn">Fix (patch 1, 6 lines of code in dbuf_free_range):</text>
+  <text x="37" y="474">when a truncate frees a NOFILL buffer, set it to UNCACHED. Its next read sees the pending free and returns zeros,</text>
+  <text x="37" y="491">so the write proceeds normally. Upstream already leaves a freed CACHED buffer in exactly this state.</text>
+
+  <!-- ================= Bug 2 ================= -->
+  <text x="25" y="545" class="h2">Bug 2: two writers of one cloned block corrupt a kernel list</text>
+  <text x="25" y="565" class="sm">Writers of different 8 KiB ranges of the same 128 KiB block do not exclude each other; both find the clone's record.</text>
+
+  <!-- lanes -->
+  <text x="25" y="613" class="b">writer A</text>
+  <text x="25" y="693" class="b">writer B</text>
+  <line x1="120" y1="581" x2="925" y2="581" stroke="#eaeef2"/>
+  <line x1="120" y1="661" x2="925" y2="661" stroke="#eaeef2"/>
+  <line x1="120" y1="741" x2="925" y2="741" stroke="#eaeef2"/>
+
+  <!-- A -->
+  <rect x="125" y="590" width="150" height="62" rx="6" class="op"/>
+  <text x="135" y="610">sees the clone's</text>
+  <text x="135" y="626">record</text>
+  <rect x="285" y="590" width="150" height="62" rx="6" class="op"/>
+  <text x="295" y="610">unlocks the buffer</text>
+  <text x="295" y="626">to read the block</text>
+  <rect x="445" y="590" width="150" height="62" rx="6" class="op"/>
+  <text x="455" y="610">drops the clone's</text>
+  <text x="455" y="626">record, creates its</text>
+  <text x="455" y="642">own record <tspan class="b">R</tspan></text>
+  <rect x="765" y="590" width="160" height="62" rx="6" class="op"/>
+  <text x="775" y="610">still linking <tspan class="b">R</tspan> into</text>
+  <text x="775" y="626">the parent's list</text>
+
+  <!-- B -->
+  <rect x="125" y="670" width="150" height="62" rx="6" class="op"/>
+  <text x="135" y="690">sees the clone's</text>
+  <text x="135" y="706">record</text>
+  <rect x="285" y="670" width="150" height="62" rx="6" class="op"/>
+  <text x="295" y="690">unlocks the buffer</text>
+  <text x="295" y="706">to read the block</text>
+  <rect x="605" y="670" width="150" height="62" rx="6" class="bad"/>
+  <text x="615" y="690">drops "this txg's</text>
+  <text x="615" y="706">record": that is <tspan class="b">R</tspan>,</text>
+  <text x="615" y="722" class="b red">frees A's record</text>
+  <rect x="765" y="670" width="160" height="62" rx="6" class="bad"/>
+  <text x="775" y="690">new record gets <tspan class="b">R</tspan>'s</text>
+  <text x="775" y="706">memory back, links</text>
+  <text x="775" y="722">it into the same list</text>
+
+  <path d="M520,652 L520,662 L680,662 L680,668" class="line" stroke="#cf222e" marker-end="url(#arr-red)"/>
+  <path d="M125,752 L925,752" class="line" marker-end="url(#arr)"/>
+  <text x="125" y="770" class="sm">time</text>
+
+  <!-- outcome + fix 2 -->
+  <rect x="25" y="785" width="445" height="72" rx="6" class="bad"/>
+  <text x="37" y="807" class="b">One record linked twice into a list:</text>
+  <text x="37" y="826" class="mono red">kernel BUG: list_add double add</text>
+  <text x="37" y="845" class="sm">or a silently corrupted list without list hardening</text>
+
+  <rect x="485" y="785" width="440" height="72" rx="6" class="good"/>
+  <text x="497" y="807" class="b grn">Fix (patch 2, ~4 lines in dmu_buf_will_dirty):</text>
+  <text x="497" y="826">after the read, drop the txg's record only if it</text>
+  <text x="497" y="845">is still the clone's; otherwise keep it and reuse it.</text>
+</svg>
