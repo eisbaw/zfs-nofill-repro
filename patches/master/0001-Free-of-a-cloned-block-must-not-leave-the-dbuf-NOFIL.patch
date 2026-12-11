@@ -1,4 +1,4 @@
-From 24dc89dfa11af7d4848be8b3193b5ec92e343516 Mon Sep 17 00:00:00 2001
+From 978b756e2de1ef51e463fe28041ac90475517013 Mon Sep 17 00:00:00 2001
 From: Mark Ruvald Pedersen <wabsie@gmail.com>
 Date: Fri, 11 Dec 2026 10:48:49 +0100
 Subject: [PATCH 1/2] Free of a cloned block must not leave the dbuf NOFILL
@@ -51,8 +51,8 @@ Signed-off-by: Mark Ruvald Pedersen <wabsie@gmail.com>
  module/zfs/dbuf.c                             |  20 ++
  tests/runfiles/linux.run                      |   2 +-
  tests/zfs-tests/tests/Makefile.am             |   1 +
- .../block_cloning_clone_trunc_write.ksh       | 211 ++++++++++++++++++
- 4 files changed, 233 insertions(+), 1 deletion(-)
+ .../block_cloning_clone_trunc_write.ksh       | 209 ++++++++++++++++++
+ 4 files changed, 231 insertions(+), 1 deletion(-)
  create mode 100755 tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
 
 diff --git a/module/zfs/dbuf.c b/module/zfs/dbuf.c
@@ -113,10 +113,10 @@ index 99b07b157..0a40620ca 100644
  	functional/block_cloning/block_cloning_avail_during_sync.ksh \
 diff --git a/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
 new file mode 100755
-index 000000000..8fcbd253a
+index 000000000..a3568aed5
 --- /dev/null
 +++ b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,209 @@
 +#!/bin/ksh -p
 +# SPDX-License-Identifier: CDDL-1.0
 +#
@@ -146,12 +146,11 @@ index 000000000..8fcbd253a
 +#	truncate to 0 it copies to a NULL db_data (Linux: usercopy BUG).
 +#
 +# STRATEGY:
-+#	1. Create a pool on one file vdev and delay its I/O with zinject, so a
-+#	   txg sync takes seconds.
++#	1. Create a pool on one file vdev.
 +#	2. Per variant, on block B = block 1 (offset 128K) of a 2-block
-+#	   file: in txg N-1 write 8K into B and start a sync in the
-+#	   background; wait until N-1 is syncing. In txg N clone a block
-+#	   into B, free B and write into B.
++#	   file: in txg N-1 write 8K into B, delay the vdev's I/O with
++#	   zinject and start a sync in the background; wait until N-1 is
++#	   syncing. In txg N clone a block into B, free B and write into B.
 +#	   - truncate to 128K, write 8K at 128K
 +#	   - truncate to 0, write 8K at 128K
 +#	   - punch a hole over B, read B (buffered and O_DIRECT), write 8K
@@ -208,12 +207,14 @@ index 000000000..8fcbd253a
 +	    2>&1 >/dev/null
 +}
 +
-+# Start syncing the open txg in the background (setting SYNC_PID) and
-+# wait until it is syncing; the zinject delay keeps it there.
++# Delay the vdev's I/O, start syncing the open txg in the background
++# (setting SYNC_PID) and wait until it is syncing: 1 s per I/O, 4 at a
++# time, keeps it syncing for several seconds.
 +function start_slow_sync
 +{
 +	typeset txg=$(awk '$3 == "O" { t = $1 } END { print t }' $TXGS)
 +
++	log_must zinject -d $VDEV -D 1000:4 $TESTPOOL
 +	zpool sync $TESTPOOL &
 +	SYNC_PID=$!
 +	log_must wait_syncing $txg
@@ -274,6 +275,7 @@ index 000000000..8fcbd253a
 +	else
 +		log_must write_at $WORK/cc $file $BS $WSIZE
 +	fi
++	log_must zinject -c all
 +	log_must wait $SYNC_PID
 +
 +	expected $variant > $WORK/expect.$variant
@@ -300,16 +302,12 @@ index 000000000..8fcbd253a
 +log_must sync_pool $TESTPOOL
 +typeset -i used0=$(get_pool_prop bcloneused $TESTPOOL)
 +
-+# 1 s per I/O, 4 at a time: a txg sync takes several seconds.
-+log_must zinject -d $VDEV -D 1000:4 $TESTPOOL
-+
 +typeset variants="trunc128k trunc0 punch fullblock clone_prev"
 +for i in 1 2; do
 +	for v in $variants; do
 +		run_variant $v /$TESTPOOL/file.$v.$i
 +	done
 +done
-+log_must zinject -c all
 +
 +log_must zpool export $TESTPOOL
 +log_must zpool import -d $WORK $TESTPOOL

@@ -2,12 +2,22 @@
 # initramfs holding the kernel modules it needs (virtio, spl, zfs), the zfs
 # userland with the ZFS test suite, the reproducer scripts, and vm/init.sh
 # as PID 1. No root filesystem, no network; logs go to the serial console.
-{ pkgs, linuxPackages, name, kmod, user }:
+{ pkgs, linuxPackages, name, zfsKmod, user }:
 let
   inherit (pkgs) lib;
   inherit (linuxPackages) kernel;
 
-  modulesTree = pkgs.aggregateModules [ kernel kmod ];
+  # The kernel's modules (nixpkgs keeps them in its "modules" output) plus
+  # spl.ko and zfs.ko. Not aggregateModules: that one wants a signing
+  # certificate per external module. The kernel does not enforce module
+  # signatures (no CONFIG_MODULE_SIG_FORCE); unsigned zfs.ko taints it.
+  modulesTree = pkgs.runCommand "nofill-modules-${name}" { nativeBuildInputs = [ pkgs.kmod ]; } ''
+    v=${kernel.modDirVersion}
+    mkdir -p $out/lib/modules/$v/extra
+    cp -rs --no-preserve=mode ${kernel.modules}/lib/modules/$v/. $out/lib/modules/$v/
+    cp ${zfsKmod}/lib/modules/$v/extra/*.ko $out/lib/modules/$v/extra/
+    depmod -b $out -a $v
+  '';
   modules = pkgs.makeModulesClosure {
     kernel = modulesTree;
     firmware = modulesTree;
@@ -47,5 +57,5 @@ pkgs.writeShellApplication {
     NOFILL_KERNEL=${kernel}/bzImage
     NOFILL_INITRD=${initrd}/initrd
   '' + builtins.readFile ../vm/run.sh;
-  passthru = { inherit initrd modules kmod user; };
+  passthru = { inherit initrd modules zfsKmod user; };
 }

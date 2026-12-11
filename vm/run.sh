@@ -62,7 +62,7 @@ timeout --foreground "$timeout" qemu-system-x86_64 \
     -name "nofill-$NOFILL_NAME" -machine q35,accel=kvm -cpu host \
     -smp "$cpus" -m "$mem" \
     -kernel "$NOFILL_KERNEL" -initrd "$NOFILL_INITRD" \
-    -append "console=ttyS0,115200 panic=-1 oops=panic panic_on_warn=1 nofill.mode=$mode nofill.args=$args" \
+    -append "console=ttyS0,115200 loglevel=5 panic=-1 oops=panic panic_on_warn=1 nofill.mode=$mode nofill.args=$args" \
     -display none -no-reboot -nic none "${drives[@]}" \
     -chardev "stdio,id=ser0,signal=off,logfile=$log" -serial chardev:ser0 \
     < /dev/null || rc=$?

@@ -6,12 +6,13 @@
 # (after a truncate to 0) copies user data to a NULL kernel address.
 # See README.md.
 #
-# Usage: repro.sh [-n ROUNDS] [-c] [-m reflink|copy_range] [-d WORKDIR] [-p POOL]
+# Usage: repro.sh [-n ROUNDS] [-c] [-s] [-m reflink|copy_range] [-d WORKDIR] [-p POOL]
 #
 #   -n ROUNDS   rounds per case (default 3)
 #   -c          also run the truncate-to-0 case. On an affected kernel it
 #               ends in a kernel BUG (NULL usercopy) or oops, and the pool
 #               may hang afterwards: use a throwaway VM.
+#   -s          one file for all rounds instead of a fresh file per round
 #   -m METHOD   how to clone: reflink (FICLONERANGE, default) or
 #               copy_range (copy_file_range)
 #   -d WORKDIR  where the file-backed vdev lives (default /var/tmp/nofill-repro;
@@ -20,8 +21,9 @@
 #               it must not exist
 #
 # Needs root, zpool/zfs/zinject, xfs_io (xfsprogs). Creates its own pool on
-# a file vdev, injects a 1 s I/O delay on it with zinject (so txg N-1 is
-# still syncing while txg N runs the sequence), destroys the pool at exit.
+# a file vdev; in each round injects a 1 s I/O delay on it with zinject (so
+# txg N-1 is still syncing while txg N runs the sequence); destroys the
+# pool at exit.
 #
 # One round, on block 1 (offset 128K) of a fresh file with recordsize 128K:
 #   txg N-1  write 8K into block 1 (dirty record with data)
@@ -42,6 +44,7 @@ set -uo pipefail
 
 rounds=3
 crash_case=0
+same_file=0
 method=reflink
 workdir=/var/tmp/nofill-repro
 pool=nofillrepro
@@ -51,12 +54,13 @@ wsize=8192
 
 say() { printf 'nofill-repro: %s\n' "$*"; }
 die() { say "ERROR: $*" >&2; exit 3; }
-usage() { sed -n '9,22s/^# \{0,1\}//p' "$0" >&2; exit 3; }
+usage() { sed -n '9,23s/^# \{0,1\}//p' "$0" >&2; exit 3; }
 
-while getopts n:cm:d:p:h opt; do
+while getopts n:csm:d:p:h opt; do
     case $opt in
     n) rounds=$OPTARG ;;
     c) crash_case=1 ;;
+    s) same_file=1 ;;
     m) method=$OPTARG ;;
     d) workdir=$OPTARG ;;
     p) pool=$OPTARG ;;
@@ -138,15 +142,21 @@ round() {
     local name=$1 size=$2 expect=$3 f a sync_pid rc=0 why=
     local err=$workdir/err
     f=$mnt/$name
+    [ "$same_file" = 1 ] && f=$mnt/file
     run "$err" xfs_io -f -c "pwrite -q -S 0xaa 0 $((2 * bs))" "$f" \
         || { say "$name: setup write failed: $(head -1 "$err")"; return 2; }
     zpool sync "$pool"
     run "$err" xfs_io -c "pwrite -q -S 0xbb $bs $wsize" "$f" \
         || { say "$name: setup write failed: $(head -1 "$err")"; return 2; }
     a=$(txg_in_state O)
+    # 1 s per I/O, 4 at a time: the sync of txg N-1 takes several
+    # seconds, far longer than clone, truncate and write in txg N.
+    zinject -d "$vdev" -D 1000:4 "$pool" >/dev/null \
+        || { say "$name: zinject -D failed"; return 2; }
     zpool sync "$pool" &
     sync_pid=$!
     if ! wait_syncing "$a"; then
+        zinject -c all >/dev/null
         wait "$sync_pid"
         say "$name: txg $a did not stay syncing; round skipped"
         return 2
@@ -165,9 +175,11 @@ round() {
     if [ "$(txg_state "$a")" = C ]; then
         # txg N-1 committed before the sequence was done: the dbuf may no
         # longer have had the older record the bug needs.
+        zinject -c all >/dev/null
         wait "$sync_pid"
         [ "$rc" = 0 ] && { say "$name: txg $a committed too early; round skipped"; return 2; }
     fi
+    zinject -c all >/dev/null
     wait "$sync_pid"
     if [ "$rc" = 0 ] && ! cmp -s "$f" "$expect"; then
         rc=1; why="content differs from expected ($(cmp "$f" "$expect" 2>&1 | head -1))"
@@ -197,10 +209,6 @@ head -c $((4 * bs)) /dev/urandom > "$mnt/donor" || die "write donor"
 { fill 252 "$bs"; fill 314 "$wsize"; } > "$workdir/expect-128k"
 { fill 000 "$bs"; fill 314 "$wsize"; } > "$workdir/expect-0"
 zpool sync "$pool"
-
-# 1 s per I/O, 4 at a time: the sync of txg N-1 takes several seconds,
-# far longer than clone, truncate and write in txg N.
-zinject -d "$vdev" -D 1000:4 "$pool" >/dev/null || die "zinject -D"
 
 ok=0 failed=0 skipped=0
 for i in $(seq 1 "$rounds"); do

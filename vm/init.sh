@@ -23,7 +23,7 @@ off() {
 fail() { say "FATAL: $*"; off "after a fatal error"; }
 param() { tr ' ' '\n' < /proc/cmdline | sed -n "s/^nofill\.$1=//p"; }
 
-mkdir -p /proc /sys /dev /run /tmp /var/tmp /etc /bin /usr/bin /mnt
+mkdir -p /proc /sys /dev /run /tmp /var/tmp /etc/zfs /bin /usr/bin /mnt
 mount -t proc proc /proc || fail "mount /proc"
 mount -t sysfs sys /sys || fail "mount /sys"
 mount -t devtmpfs dev /dev || fail "mount /dev"

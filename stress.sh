@@ -16,7 +16,8 @@
 # fail. Failing clones are expected (racing truncates, block size changes)
 # and only counted.
 #
-# Prints a summary every 60 s and "nofill-stress: PASS|FAIL" at the end.
+# Prints a summary every 60 s and "nofill-stress: PASS|FAIL" at the end;
+# stops early at the first failed sed.
 # Exit status: 0 PASS, 1 FAIL (some sed failed), 3 usage error.
 set -uo pipefail
 
@@ -100,9 +101,16 @@ for d in "$@"; do
 done
 say "running mix $mix for ${duration}s"
 
+# Stop at the first failed sed: the run has failed, and its time is the
+# reproduction time.
+next=$report
 while [ $(( $(date +%s) - start )) -lt "$duration" ]; do
-    sleep "$report"
-    summary
+    sleep 5
+    [ "$(sed_failures)" -gt 0 ] && break
+    if [ $(( $(date +%s) - start )) -ge "$next" ]; then
+        summary
+        next=$((next + report))
+    fi
 done
 touch "$state/stop"
 wait
@@ -112,7 +120,7 @@ for f in "$state"/*.lasterr; do
 done
 nsed=$(sed_failures)
 if [ "$nsed" -gt 0 ]; then
-    echo "nofill-stress: FAIL ($nsed sed writes failed in ${duration}s, mix $mix)"
+    echo "nofill-stress: FAIL ($nsed sed writes failed after $(( $(date +%s) - start ))s, mix $mix)"
     exit 1
 fi
 echo "nofill-stress: PASS (no sed write failed in ${duration}s, mix $mix)"

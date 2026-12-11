@@ -50,13 +50,10 @@ failed=0
 for t in "${tests[@]}"; do
     grep -q "^Test: .*/$t (.*\[PASS\]" "$FILEDIR/zts.out" || failed=1
 done
-# Per-test log of failed tests, for the serial log.
-for f in "$FILEDIR"/test_results/*/"$dir"/*/merged; do
-    [ -e "$f" ] || continue
-    if grep -q 'FAIL\|ABORT' "$f"; then
-        echo "--- $f"
-        tail -n 40 "$f"
-    fi
+# The log of every test, minus its passing commands, for the serial log.
+find "$FILEDIR/test_results" -name merged | sort | while read -r f; do
+    echo "--- $f"
+    grep -v SUCCESS "$f" | tail -n 60
 done
 if [ "$failed" = 0 ]; then
     echo "nofill-zts: PASS (${tests[*]})"

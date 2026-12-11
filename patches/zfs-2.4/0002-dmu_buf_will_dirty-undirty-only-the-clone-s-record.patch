@@ -1,4 +1,4 @@
-From dca21f22e99e2b66ad8932b30865e7fc78230e9a Mon Sep 17 00:00:00 2001
+From cfdf42c3b657d4e170d847715c2c307f627114a6 Mon Sep 17 00:00:00 2001
 From: Mark Ruvald Pedersen <wabsie@gmail.com>
 Date: Fri, 11 Dec 2026 10:49:06 +0100
 Subject: [PATCH 2/2] dmu_buf_will_dirty: undirty only the clone's record
@@ -93,7 +93,7 @@ index 35ac4872a..c4c78601c 100644
  	functional/bootfs/bootfs_001_pos.ksh \
 diff --git a/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh
 new file mode 100755
-index 000000000..e524d4a1d
+index 000000000..b0c6151d9
 --- /dev/null
 +++ b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh
 @@ -0,0 +1,111 @@
@@ -181,12 +181,12 @@ index 000000000..e524d4a1d
 +log_must sync_pool $TESTPOOL
 +
 +typeset -i errs0=$(list_errors)
-+log_must zinject -d $VDEV -D 200:4 $TESTPOOL
 +
 +for i in {1..10}; do
 +	typeset f=/$TESTPOOL/file.$i
 +	log_must cp $WORK/old $f
 +	log_must sync_pool $TESTPOOL
++	log_must zinject -d $VDEV -D 200:4 $TESTPOOL
 +	log_must clonefile -r /$TESTPOOL/donor $f 0 $BS $BS
 +	dd if=$WORK/a of=$f bs=$WSIZE seek=$((OFF_A / WSIZE)) conv=notrunc \
 +	    2>/dev/null &
@@ -195,9 +195,9 @@ index 000000000..e524d4a1d
 +	    2>/dev/null &
 +	log_must wait $pid_a
 +	log_must wait $!
++	log_must zinject -c all
 +	log_must cmp $f $WORK/expect
 +done
-+log_must zinject -c all
 +
 +log_must zpool export $TESTPOOL
 +log_must zpool import -d $WORK $TESTPOOL

@@ -33,7 +33,7 @@
 
       branches = {
         master = { src = zfs-master; patches = patchDir ./patches/master; };
-        "2.4" = { src = zfs-2_4; patches = patchDir ./patches/zfs-2.4; };
+        zfs24 = { src = zfs-2_4; patches = patchDir ./patches/zfs-2.4; };
       };
 
       # Per branch: userland and ZTS from the patched tree (the tests are
@@ -43,7 +43,8 @@
         let
           user = zfs.user { name = branch; inherit (b) src patches; };
           vm = variant: kmod: import ./nix/vm.nix {
-            inherit pkgs linuxPackages user kmod;
+            inherit pkgs linuxPackages user;
+            zfsKmod = kmod;
             name = "${branch}-${variant}";
           };
         in
