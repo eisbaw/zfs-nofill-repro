@@ -1,0 +1,331 @@
+From 6391a7a1b7f4608e153f3a3825c86b4a06ceb90c Mon Sep 17 00:00:00 2001
+From: Mark Ruvald Pedersen <wabsie@gmail.com>
+Date: Fri, 11 Dec 2026 10:48:49 +0100
+Subject: [PATCH 1/3] Free of a cloned block must not leave the dbuf NOFILL
+
+A block clone (or Direct I/O write) leaves the dbuf DB_NOFILL and
+dirties it with a record whose override BP holds the data. If the
+block is then freed in the same txg (truncate, O_TRUNC),
+dbuf_free_range() calls dbuf_undirty(), which drops that record, and
+skips the dbuf because it is NOFILL. When an older txg's dirty record
+keeps the dbuf alive (a buffered write of the block that is still
+syncing), the dbuf stays NOFILL with only that ordinary record:
+
+  txg N-1  buffered write into block B  (record with data, syncing)
+  txg N    clone into block B           (NOFILL, brtwrite record)
+  txg N    truncate over block B        (brtwrite record undirtied)
+  txg N    partial write into block B
+
+dbuf_read() of this dbuf fails with EIO: dmu_buf_get_bp_from_dbuf()
+finds NOFILL but no override in the head record. If the file still
+extends past block B, dmu_tx_count_write() pre-reads the block and the
+write fails with EIO. After a truncate to 0 dn_maxblkid is 0, the
+pre-read is skipped, dmu_buf_will_dirty() ignores the EIO, dbuf_dirty()
+adds a record without data and the write copies into db_data == NULL.
+On Linux with CONFIG_HARDENED_USERCOPY:
+
+  usercopy: Kernel memory overwrite attempt detected to null address
+  (offset 0, size 8192)!
+
+seen with sed writing a file while cp/copy_file_range or FICLONERANGE
+clones blocks into it.
+
+Make such a dbuf DB_UNCACHED. Its next read then finds the pending
+free in dbuf_read_hole() and returns zeros, which is what the block
+holds in txg N. That state already exists: dbuf_free_range() leaves a
+CACHED dbuf held only by older dirty records in it through
+dbuf_fix_old_data() (UNCACHED, no db_buf or db_data, the older record
+owning the old ARC buffer, a pending free in txg N), and
+dmu_buf_will_fill_flags() and dbuf_assign_arcbuf() already turn a
+NOFILL dbuf into UNCACHED after undirtying the clone. If the head
+record is an older clone or Direct I/O write (clone in txg N-1,
+truncate in N), dbuf_read_hole() checks the frees after that record's
+txg with dnode_block_freed_after() and also finds the free.
+
+The new ZTS test block_cloning_clone_trunc_write runs the sequence
+deterministically, holding txg N-1 in sync with a zinject I/O delay.
+
+Assisted-by: Claude Code:claude-opus-5-5
+Signed-off-by: Mark Ruvald Pedersen <wabsie@gmail.com>
+---
+ module/zfs/dbuf.c                             |  20 ++
+ tests/runfiles/linux.run                      |   2 +-
+ tests/zfs-tests/tests/Makefile.am             |   1 +
+ .../block_cloning_clone_trunc_write.ksh       | 209 ++++++++++++++++++
+ 4 files changed, 231 insertions(+), 1 deletion(-)
+ create mode 100755 tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
+
+diff --git a/module/zfs/dbuf.c b/module/zfs/dbuf.c
+index 609dc271d..884e62985 100644
+--- a/module/zfs/dbuf.c
++++ b/module/zfs/dbuf.c
+@@ -2070,6 +2070,26 @@ dbuf_free_range(dnode_t *dn, uint64_t start_blkid, uint64_t end_blkid,
+ 		    db->db_state == DB_NOFILL ||
+ 		    db->db_state == DB_EVICTING) {
+ 			ASSERT0P(db->db.db_data);
++			/*
++			 * NOFILL says the newest data is in the head dirty
++			 * record's override BP (block clone or Direct I/O).
++			 * The block is now freed: dbuf_undirty() dropped
++			 * this txg's record, if any, and an older record may
++			 * still hold the dbuf. If that record has no
++			 * override, dbuf_read() of a NOFILL dbuf fails with
++			 * EIO, which dmu_buf_will_dirty() ignores before
++			 * copying into the NULL db_data. As UNCACHED, its
++			 * next read sees the pending free in
++			 * dbuf_read_hole(), the same state
++			 * dbuf_fix_old_data() leaves a CACHED dbuf in.
++			 */
++			if (db->db_state == DB_NOFILL) {
++				ASSERT(list_is_empty(&db->db_dirty_records) ||
++				    ((dbuf_dirty_record_t *)list_head(
++				    &db->db_dirty_records))->dr_txg < txg);
++				db->db_state = DB_UNCACHED;
++				DTRACE_SET_STATE(db, "freed a cloned block");
++			}
+ 			mutex_exit(&db->db_mtx);
+ 			continue;
+ 		}
+diff --git a/tests/runfiles/linux.run b/tests/runfiles/linux.run
+index 4cd951058..fe1571d8f 100644
+--- a/tests/runfiles/linux.run
++++ b/tests/runfiles/linux.run
+@@ -52,7 +52,7 @@ tests = ['block_cloning_ficlone', 'block_cloning_ficlonerange',
+     'block_cloning_fideduperange_subblock',
+     'block_cloning_fideduperange_tail',
+     'block_cloning_disabled_fideduperange',
+-    'block_cloning_sparse_past_eof']
++    'block_cloning_sparse_past_eof', 'block_cloning_clone_trunc_write']
+ tags = ['functional', 'block_cloning']
+ 
+ [tests/functional/chattr:Linux]
+diff --git a/tests/zfs-tests/tests/Makefile.am b/tests/zfs-tests/tests/Makefile.am
+index 99b07b157..0a40620ca 100644
+--- a/tests/zfs-tests/tests/Makefile.am
++++ b/tests/zfs-tests/tests/Makefile.am
+@@ -600,6 +600,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
+ 	functional/block_cloning/block_cloning_large_offset.ksh \
+ 	functional/block_cloning/block_cloning_after_device_removal.ksh \
+ 	functional/block_cloning/block_cloning_after_trunc.ksh \
++	functional/block_cloning/block_cloning_clone_trunc_write.ksh \
+ 	functional/block_cloning/block_cloning_sparse_past_eof.ksh \
+ 	functional/block_cloning/block_cloning_resilver_free.ksh \
+ 	functional/block_cloning/block_cloning_avail_during_sync.ksh \
+diff --git a/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
+new file mode 100755
+index 000000000..a3568aed5
+--- /dev/null
++++ b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
+@@ -0,0 +1,209 @@
++#!/bin/ksh -p
++# SPDX-License-Identifier: CDDL-1.0
++#
++# This file and its contents are supplied under the terms of the
++# Common Development and Distribution License ("CDDL"), version 1.0.
++# You may only use this file in accordance with the terms of version
++# 1.0 of the CDDL.
++#
++# A full copy of the text of the CDDL should have accompanied this
++# source.  A copy of the CDDL is also available via the Internet at
++# https://opensource.org/license/CDDL-1.0.
++#
++
++. $STF_SUITE/include/libtest.shlib
++. $STF_SUITE/tests/functional/block_cloning/block_cloning.kshlib
++
++#
++# DESCRIPTION:
++#	A block cloned into and then freed in the same txg, while the
++#	previous txg still syncs a buffered write of that block, must
++#	afterwards behave like any freed block: reads return zeros, a
++#	partial or full write into it succeeds and reads back as written,
++#	also after export/import, and the pool's accounting is unchanged.
++#
++#	Without the fix the dbuf stays DB_NOFILL without its clone record.
++#	The partial write after a truncate to 128K fails with EIO; after a
++#	truncate to 0 it copies to a NULL db_data (Linux: usercopy BUG).
++#
++# STRATEGY:
++#	1. Create a pool on one file vdev.
++#	2. Per variant, on block B = block 1 (offset 128K) of a 2-block
++#	   file: in txg N-1 write 8K into B, delay the vdev's I/O with
++#	   zinject and start a sync in the background; wait until N-1 is
++#	   syncing. In txg N clone a block into B, free B and write into B.
++#	   - truncate to 128K, write 8K at 128K
++#	   - truncate to 0, write 8K at 128K
++#	   - punch a hole over B, read B (buffered and O_DIRECT), write 8K
++#	   - truncate to 128K, write the full block B
++#	   - clone into B in txg N-1 instead, truncate and write in N
++#	3. Verify each file's content, then again after export/import.
++#	4. Remove the files; verify block cloning accounting is back to
++#	   zero, zdb -b and a scrub find no errors.
++#
++
++verify_runnable "global"
++
++claim="A cloned block freed in the same txg reads and writes correctly"
++
++typeset -i BS=131072
++typeset -i WSIZE=8192
++typeset TXGS=/proc/spl/kstat/zfs/$TESTPOOL/txgs
++typeset WORK=$TEST_BASE_DIR/bclone_trunc_write
++typeset VDEV=$WORK/vdev
++
++function cleanup
++{
++	zinject -c all >/dev/null 2>&1
++	datasetexists $TESTPOOL && destroy_pool $TESTPOOL
++	rm -rf $WORK
++}
++
++# Print the state (O, Q, W, S, C) of txg $1.
++function txg_state
++{
++	awk -v t=$1 '$1 == t { print $3 }' $TXGS
++}
++
++# Wait until txg $1 is syncing; fail if it got past that or timed out.
++function wait_syncing
++{
++	typeset txg=$1
++	typeset -i i
++
++	for i in {1..300}; do
++		case $(txg_state $txg) in
++		S) return 0 ;;
++		C) return 1 ;;
++		esac
++		sleep 0.1
++	done
++	return 1
++}
++
++# Write COUNT bytes from file SRC at byte offset OFF of FILE.
++function write_at # SRC FILE OFF COUNT
++{
++	dd if=$1 of=$2 bs=$4 count=1 seek=$(($3 / $4)) conv=notrunc \
++	    2>&1 >/dev/null
++}
++
++# Delay the vdev's I/O, start syncing the open txg in the background
++# (setting SYNC_PID) and wait until it is syncing: 1 s per I/O, 4 at a
++# time, keeps it syncing for several seconds.
++function start_slow_sync
++{
++	typeset txg=$(awk '$3 == "O" { t = $1 } END { print t }' $TXGS)
++
++	log_must zinject -d $VDEV -D 1000:4 $TESTPOOL
++	zpool sync $TESTPOOL &
++	SYNC_PID=$!
++	log_must wait_syncing $txg
++}
++
++# Print the content FILE must have after VARIANT: built from $WORK/old
++# (the file's first content), $WORK/cc (8K of 0xcc), $WORK/cc-full.
++function expected # VARIANT
++{
++	case $1 in
++	trunc128k|clone_prev)
++		dd if=$WORK/old bs=$BS count=1 2>/dev/null
++		cat $WORK/cc ;;
++	trunc0)
++		dd if=/dev/zero bs=$BS count=1 2>/dev/null
++		cat $WORK/cc ;;
++	punch)
++		dd if=$WORK/old bs=$BS count=1 2>/dev/null
++		cat $WORK/cc
++		dd if=/dev/zero bs=$((BS - WSIZE)) count=1 2>/dev/null ;;
++	fullblock)
++		dd if=$WORK/old bs=$BS count=1 2>/dev/null
++		cat $WORK/cc-full ;;
++	esac
++}
++
++function run_variant # VARIANT FILE
++{
++	typeset variant=$1 file=$2
++
++	log_note "variant $variant on $file"
++	log_must cp $WORK/old $file
++	log_must sync_pool $TESTPOOL
++	if [[ $variant == clone_prev ]]; then
++		log_must clonefile -r /$TESTPOOL/donor $file 0 $BS $BS
++	else
++		log_must write_at $WORK/cc $file $BS $WSIZE
++	fi
++	start_slow_sync
++
++	[[ $variant != clone_prev ]] && \
++	    log_must clonefile -r /$TESTPOOL/donor $file 0 $BS $BS
++	case $variant in
++	trunc128k|fullblock|clone_prev)
++		log_must truncate -s $BS $file ;;
++	trunc0)
++		log_must truncate -s 0 $file ;;
++	punch)
++		log_must fallocate -p -o $BS -l $BS $file
++		log_must eval "dd if=$file bs=$BS skip=1 count=1 2>/dev/null |
++		    cmp -s - $WORK/zero"
++		log_must eval "dd if=$file bs=$BS skip=1 count=1 \
++		    iflag=direct 2>/dev/null | cmp -s - $WORK/zero"
++		;;
++	esac
++	if [[ $variant == fullblock ]]; then
++		log_must write_at $WORK/cc-full $file $BS $BS
++	else
++		log_must write_at $WORK/cc $file $BS $WSIZE
++	fi
++	log_must zinject -c all
++	log_must wait $SYNC_PID
++
++	expected $variant > $WORK/expect.$variant
++	log_must cmp $file $WORK/expect.$variant
++}
++
++log_assert $claim
++log_onexit cleanup
++
++log_must rm -rf $WORK
++log_must mkdir -p $WORK
++log_must truncate -s $MINVDEVSIZE $VDEV
++log_must zpool create -o feature@block_cloning=enabled \
++    -O recordsize=128K -O compression=off $TESTPOOL $VDEV
++log_must test -r $TXGS
++
++log_must dd if=/dev/urandom of=/$TESTPOOL/donor bs=$BS count=1
++log_must dd if=/dev/urandom of=$WORK/old bs=$BS count=2
++log_must dd if=/dev/zero of=$WORK/zero bs=$BS count=1
++log_must eval "dd if=/dev/zero bs=$WSIZE count=1 2>/dev/null |
++    tr '\\0' '\\314' > $WORK/cc"
++log_must eval "dd if=/dev/zero bs=$BS count=1 2>/dev/null |
++    tr '\\0' '\\314' > $WORK/cc-full"
++log_must sync_pool $TESTPOOL
++typeset -i used0=$(get_pool_prop bcloneused $TESTPOOL)
++
++typeset variants="trunc128k trunc0 punch fullblock clone_prev"
++for i in 1 2; do
++	for v in $variants; do
++		run_variant $v /$TESTPOOL/file.$v.$i
++	done
++done
++
++log_must zpool export $TESTPOOL
++log_must zpool import -d $WORK $TESTPOOL
++for i in 1 2; do
++	for v in $variants; do
++		log_must cmp /$TESTPOOL/file.$v.$i $WORK/expect.$v
++	done
++done
++
++log_must rm -f /$TESTPOOL/file.*
++log_must sync_pool $TESTPOOL
++log_must test $(get_pool_prop bcloneused $TESTPOOL) -eq $used0
++log_must test $(get_pool_prop bclonesaved $TESTPOOL) -eq 0
++log_must zdb -b $TESTPOOL
++log_must zpool scrub -w $TESTPOOL
++log_must check_pool_status $TESTPOOL "errors" "No known data errors"
++
++log_pass $claim
+-- 
+2.54.0
+

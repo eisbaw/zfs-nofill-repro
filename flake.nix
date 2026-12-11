@@ -34,6 +34,10 @@
       branches = {
         master = { src = zfs-master; patches = patchDir ./patches/master; };
         zfs24 = { src = zfs-2_4; patches = patchDir ./patches/zfs-2.4; };
+        # Cross-checks on master: the open upstream PRs #19813 and #20013
+        # with this repo's tests, and this repo's fixes with their tests.
+        upstreamprs = { src = zfs-master; patches = patchDir ./patches/upstream-prs; };
+        ourstheirs = { src = zfs-master; patches = patchDir ./patches/ours-theirs; };
       };
 
       # Per branch: userland and ZTS from the patched tree (the tests are

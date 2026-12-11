@@ -24,12 +24,13 @@ export TMPDIR=$FILEDIR
 export KEEP=
 export __ZFS_POOL_EXCLUDE=
 export TESTFAIL_CALLBACKS=
-# Three file vdevs, as zfs-tests.sh creates by default (these tests make
-# their own; setup/cleanup and default.cfg expect DISKS).
+# Three file vdevs as loop devices, as zfs-tests.sh creates by default
+# (LOOPBACK=yes), so that zpool import finds them in /dev.
 DISKS=
 for i in 1 2 3; do
     truncate -s 4G "$FILEDIR/file-vdev$i" || exit 1
-    DISKS="$DISKS $FILEDIR/file-vdev$i"
+    dev=$(losetup --show -f "$FILEDIR/file-vdev$i") || exit 1
+    DISKS="$DISKS ${dev##*/}"
 done
 export DISKS=${DISKS# }
 # shellcheck disable=SC1091
@@ -37,6 +38,15 @@ export DISKS=${DISKS# }
 
 if [ "${tests[0]}" = tags ]; then
     tags=$(IFS=,; echo "${tests[*]:1}")
+    # The commands zfs-tests.sh would report as missing.
+    # shellcheck disable=SC1091
+    . "$STF_SUITE/include/commands.cfg"
+    missing=
+    # shellcheck disable=SC2153 # set by commands.cfg
+    for c in $SYSTEM_FILES_COMMON $SYSTEM_FILES_LINUX; do
+        command -v "$c" > /dev/null || missing="$missing $c"
+    done
+    echo "nofill-zts: DISKS=$DISKS; missing util(s):${missing:- none}"
     python3 "$STF_TOOLS/bin/test-runner.py" \
         -c "$STF_SUITE/../runfiles/common.run,$STF_SUITE/../runfiles/linux.run" \
         -T "$tags" -i "$STF_SUITE" -I 1 2>&1 | tee "$FILEDIR/zts.out"
@@ -51,10 +61,13 @@ if [ "${tests[0]}" = tags ]; then
         exit 0
     fi
     printf 'nofill-zts: not passed: %s\n' "$bad"
-    find "$FILEDIR/test_results" -type f -name merged | sort | while read -r f; do
-        grep -q '^\(ERROR\|FAIL\)\|log_fail\|ABORT' "$f" || continue
-        echo "--- $f"
-        tail -n 40 "$f"
+    # Their logs: .../tests/functional/DIR/TEST -> <log dir>/output/DIR/TEST
+    sed -E 's/.* Test( \([^)]*\))?: ([^ ]*) .*/\2/' <<< "$bad" | while read -r t; do
+        find "$FILEDIR/test_results" -path "*/output/${t#*/tests/functional/}/merged" |
+            while read -r f; do
+                echo "--- $f"
+                grep -v 'SUCCESS:' "$f" | tail -n 30
+            done
     done
     echo "nofill-zts: FAIL (tags $tags)"
     exit 1

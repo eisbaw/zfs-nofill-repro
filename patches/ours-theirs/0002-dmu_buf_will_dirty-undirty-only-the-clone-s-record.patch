@@ -1,0 +1,219 @@
+From 29cea96f4fae686b526e42905aefba503097557f Mon Sep 17 00:00:00 2001
+From: Mark Ruvald Pedersen <wabsie@gmail.com>
+Date: Fri, 11 Dec 2026 10:49:06 +0100
+Subject: [PATCH 2/3] dmu_buf_will_dirty: undirty only the clone's record
+
+dmu_buf_will_dirty_flags() finds a block clone's dirty record in this
+txg, drops db_mtx for dbuf_read(), and then undirties whatever record
+the txg has by then. Two writers of different ranges of one cloned
+block are not excluded by the range lock, so both can see the clone
+record:
+
+  A: dbuf_undirty() frees the clone record, dbuf_dirty() adds record X
+     and drops db_mtx to dirty the parent
+  B: dbuf_undirty() removes and frees A's record X; its dbuf_dirty()
+     gets the same address back from the kmem cache and links it to
+     the parent
+  A: retakes db_mtx; list_head(&db->db_dirty_records) == dr matches
+     B's record at that address, and links it into the parent's
+     dr_children a second time
+
+With CONFIG_DEBUG_LIST this is a "list_add double add" report from
+dbuf_dirty(); without it a corrupted dr_children list in the syncing
+txg. Seen with two sed writers of one file while FICLONERANGE clones
+blocks into it.
+
+Undirty only if the record is still the clone's. Otherwise the other
+writer has done the undirty already, and dbuf_dirty() redirties its
+record.
+
+The new ZTS test block_cloning_clone_concurrent_write clones a block and
+writes two disjoint 8K ranges of it at once, 50 times, with a zinject
+delay so that both writers wait in the read of the cloned block. It is
+a race: without the fix it hit the double add in 5 of 6 runs here
+(Linux 7.3 with CONFIG_LIST_HARDENED and CONFIG_BUG_ON_DATA_CORRUPTION).
+
+Assisted-by: Claude Code:claude-opus-5-5
+Signed-off-by: Mark Ruvald Pedersen <wabsie@gmail.com>
+---
+ module/zfs/dbuf.c                             |  16 ++-
+ tests/runfiles/linux.run                      |   3 +-
+ tests/zfs-tests/tests/Makefile.am             |   1 +
+ .../block_cloning_clone_concurrent_write.ksh  | 111 ++++++++++++++++++
+ 4 files changed, 129 insertions(+), 2 deletions(-)
+ create mode 100755 tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh
+
+diff --git a/module/zfs/dbuf.c b/module/zfs/dbuf.c
+index 884e62985..58100abd6 100644
+--- a/module/zfs/dbuf.c
++++ b/module/zfs/dbuf.c
+@@ -2828,8 +2828,22 @@ dmu_buf_will_dirty_flags(dmu_buf_t *db_fake, dmu_tx_t *tx, dmu_flags_t flags)
+ 	 */
+ 	(void) dbuf_read(db, NULL, flags | DB_RF_MUST_SUCCEED);
+ 	if (undirty) {
++		dbuf_dirty_record_t *dr;
++
++		/*
++		 * db_mtx was dropped for the read. Another writer of a
++		 * different range of this block (the range lock does not
++		 * exclude it) may have undirtied the clone and dirtied the
++		 * block itself meanwhile. Undirty only the clone's record:
++		 * undirtying that writer's record frees it while its
++		 * dbuf_dirty() may still be linking it to the parent, and
++		 * our dbuf_dirty() can get the same address back, so both
++		 * link one record into the parent's dr_children.
++		 */
+ 		mutex_enter(&db->db_mtx);
+-		VERIFY(!dbuf_undirty(db, tx));
++		dr = dbuf_find_dirty_eq(db, tx->tx_txg);
++		if (dr != NULL && dr->dt.dl.dr_brtwrite)
++			VERIFY(!dbuf_undirty(db, tx));
+ 		mutex_exit(&db->db_mtx);
+ 	}
+ 	(void) dbuf_dirty(db, tx);
+diff --git a/tests/runfiles/linux.run b/tests/runfiles/linux.run
+index fe1571d8f..7c955baf5 100644
+--- a/tests/runfiles/linux.run
++++ b/tests/runfiles/linux.run
+@@ -52,7 +52,8 @@ tests = ['block_cloning_ficlone', 'block_cloning_ficlonerange',
+     'block_cloning_fideduperange_subblock',
+     'block_cloning_fideduperange_tail',
+     'block_cloning_disabled_fideduperange',
+-    'block_cloning_sparse_past_eof', 'block_cloning_clone_trunc_write']
++    'block_cloning_sparse_past_eof', 'block_cloning_clone_trunc_write',
++    'block_cloning_clone_concurrent_write']
+ tags = ['functional', 'block_cloning']
+ 
+ [tests/functional/chattr:Linux]
+diff --git a/tests/zfs-tests/tests/Makefile.am b/tests/zfs-tests/tests/Makefile.am
+index 0a40620ca..5c5e95f66 100644
+--- a/tests/zfs-tests/tests/Makefile.am
++++ b/tests/zfs-tests/tests/Makefile.am
+@@ -600,6 +600,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
+ 	functional/block_cloning/block_cloning_large_offset.ksh \
+ 	functional/block_cloning/block_cloning_after_device_removal.ksh \
+ 	functional/block_cloning/block_cloning_after_trunc.ksh \
++	functional/block_cloning/block_cloning_clone_concurrent_write.ksh \
+ 	functional/block_cloning/block_cloning_clone_trunc_write.ksh \
+ 	functional/block_cloning/block_cloning_sparse_past_eof.ksh \
+ 	functional/block_cloning/block_cloning_resilver_free.ksh \
+diff --git a/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh
+new file mode 100755
+index 000000000..9aa0181be
+--- /dev/null
++++ b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh
+@@ -0,0 +1,111 @@
++#!/bin/ksh -p
++# SPDX-License-Identifier: CDDL-1.0
++#
++# This file and its contents are supplied under the terms of the
++# Common Development and Distribution License ("CDDL"), version 1.0.
++# You may only use this file in accordance with the terms of version
++# 1.0 of the CDDL.
++#
++# A full copy of the text of the CDDL should have accompanied this
++# source.  A copy of the CDDL is also available via the Internet at
++# https://opensource.org/license/CDDL-1.0.
++#
++
++. $STF_SUITE/include/libtest.shlib
++. $STF_SUITE/tests/functional/block_cloning/block_cloning.kshlib
++
++#
++# DESCRIPTION:
++#	Two writers of different ranges of a block cloned in the same txg
++#	both find the clone's dirty record in dmu_buf_will_dirty() and
++#	read the block. Only one of them may undirty the clone; undirtying
++#	the other writer's record can link one dirty record twice into
++#	the parent's list ("list_add double add" with CONFIG_DEBUG_LIST).
++#	A race: this test makes it likely, not certain.
++#
++# STRATEGY:
++#	1. Create a pool on one file vdev, with data not cached in the ARC
++#	   and a zinject I/O delay, so each writer waits in the read of
++#	   the cloned block.
++#	2. Repeatedly clone a block into block B of a file and write two
++#	   disjoint 8K ranges of B at once, in the same txg.
++#	3. Verify B is the clone source except for the two ranges, also
++#	   after export/import, and that the kernel reported no list
++#	   corruption.
++#
++
++verify_runnable "global"
++
++claim="Concurrent writes into a block cloned in the same txg are safe"
++
++typeset -i BS=131072
++typeset -i WSIZE=8192
++typeset -i OFF_A=$((BS + WSIZE))
++typeset -i OFF_B=$((BS + 8 * WSIZE))
++typeset WORK=$TEST_BASE_DIR/bclone_concurrent_write
++typeset VDEV=$WORK/vdev
++typeset LISTERR='list_add|list_del|double add'
++
++function cleanup
++{
++	zinject -c all >/dev/null 2>&1
++	datasetexists $TESTPOOL && destroy_pool $TESTPOOL
++	rm -rf $WORK
++}
++
++function list_errors
++{
++	dmesg | grep -cE "$LISTERR"
++}
++
++log_assert $claim
++log_onexit cleanup
++
++log_must rm -rf $WORK
++log_must mkdir -p $WORK
++log_must truncate -s $MINVDEVSIZE $VDEV
++log_must zpool create -o feature@block_cloning=enabled \
++    -O recordsize=128K -O compression=off -O primarycache=metadata \
++    $TESTPOOL $VDEV
++
++log_must dd if=/dev/urandom of=/$TESTPOOL/donor bs=$BS count=1
++log_must dd if=/dev/urandom of=$WORK/old bs=$BS count=2
++log_must eval "dd if=/dev/urandom of=$WORK/a bs=$WSIZE count=1 2>/dev/null"
++log_must eval "dd if=/dev/urandom of=$WORK/b bs=$WSIZE count=1 2>/dev/null"
++# Expected content: block 0 of old, then the donor with a and b in it.
++log_must eval "dd if=$WORK/old bs=$BS count=1 of=$WORK/expect 2>/dev/null"
++log_must eval "cat /$TESTPOOL/donor >> $WORK/expect"
++log_must dd if=$WORK/a of=$WORK/expect bs=$WSIZE seek=$((OFF_A / WSIZE)) \
++    conv=notrunc
++log_must dd if=$WORK/b of=$WORK/expect bs=$WSIZE seek=$((OFF_B / WSIZE)) \
++    conv=notrunc
++log_must sync_pool $TESTPOOL
++
++typeset -i errs0=$(list_errors)
++
++for i in {1..50}; do
++	typeset f=/$TESTPOOL/file.$i
++	log_must cp $WORK/old $f
++	log_must sync_pool $TESTPOOL
++	log_must zinject -d $VDEV -D 200:4 $TESTPOOL
++	log_must clonefile -r /$TESTPOOL/donor $f 0 $BS $BS
++	dd if=$WORK/a of=$f bs=$WSIZE seek=$((OFF_A / WSIZE)) conv=notrunc \
++	    2>/dev/null &
++	typeset pid_a=$!
++	dd if=$WORK/b of=$f bs=$WSIZE seek=$((OFF_B / WSIZE)) conv=notrunc \
++	    2>/dev/null &
++	log_must wait $pid_a
++	log_must wait $!
++	log_must zinject -c all
++	log_must cmp $f $WORK/expect
++done
++
++log_must zpool export $TESTPOOL
++log_must zpool import -d $WORK $TESTPOOL
++for i in {1..50}; do
++	log_must cmp /$TESTPOOL/file.$i $WORK/expect
++done
++log_must test $(list_errors) -eq $errs0
++log_must zdb -b $TESTPOOL
++
++log_pass $claim
+-- 
+2.54.0
+

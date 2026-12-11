@@ -21,7 +21,7 @@ let
   modules = pkgs.makeModulesClosure {
     kernel = modulesTree;
     firmware = modulesTree;
-    rootModules = [ "virtio_pci" "virtio_blk" "zfs" ];
+    rootModules = [ "virtio_pci" "virtio_blk" "loop" "zfs" ];
   };
 
   # test-runner runs every command of the official runfiles through
@@ -38,9 +38,18 @@ let
     exec "$@"
   '';
 
+  # xxhsum computes XXH128 when called as xxh128sum.
+  xxh128sum = pkgs.runCommand "xxh128sum" { } ''
+    mkdir -p $out/bin
+    ln -s ${pkgs.xxhash}/bin/xxhsum $out/bin/xxh128sum
+  '';
+
   guestTools = with pkgs; [
     bash coreutils util-linux gnugrep gnused gawk findutils diffutils procps
     kmod xfsprogs ksh python3 file which hostname sudoShim
+    # more of the commands the ZTS wants (include/commands.cfg)
+    bc bzip2 cpio gzip gnutar fio glibc.bin acl attr sysstat jq openssl pax
+    rsync binutils xxhash xxh128sum getent e2fsprogs iputils libcap parted lsscsi
     user "${user}/share/zfs/zfs-tests"
   ];
 
