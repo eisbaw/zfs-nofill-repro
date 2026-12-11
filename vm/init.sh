@@ -44,7 +44,7 @@ hostname nofill-vm
 sysctl -q -w kernel.sysrq=1 || fail "sysctl"
 echo -1000 > /proc/self/oom_score_adj
 
-modprobe -a virtio_pci virtio_blk loop || fail "modprobe virtio, loop"
+modprobe -a virtio_pci virtio_blk loop xfs || fail "modprobe virtio, loop, xfs"
 modprobe zfs || fail "modprobe zfs"
 say "kernel $(uname -r), zfs $(cat /sys/module/zfs/version)" \
     "srcversion $(cat /sys/module/zfs/srcversion), build $NOFILL_BUILD," \

@@ -21,7 +21,7 @@ let
   modules = pkgs.makeModulesClosure {
     kernel = modulesTree;
     firmware = modulesTree;
-    rootModules = [ "virtio_pci" "virtio_blk" "loop" "zfs" ];
+    rootModules = [ "virtio_pci" "virtio_blk" "loop" "xfs" "zfs" ];
   };
 
   # test-runner runs every command of the official runfiles through
