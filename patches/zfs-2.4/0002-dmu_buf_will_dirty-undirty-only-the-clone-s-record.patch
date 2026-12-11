@@ -1,4 +1,4 @@
-From 6dbd868509cc2f5860f1c49a8e7774f23fbfba94 Mon Sep 17 00:00:00 2001
+From 4613d41703383c412d42bf903885f9f6c51203bc Mon Sep 17 00:00:00 2001
 From: Mark Ruvald Pedersen <wabsie@gmail.com>
 Date: Fri, 11 Dec 2026 10:49:06 +0100
 Subject: [PATCH 2/2] dmu_buf_will_dirty: undirty only the clone's record
@@ -26,6 +26,12 @@ blocks into it.
 Undirty only if the record is still the clone's. Otherwise the other
 writer has done the undirty already, and dbuf_dirty() redirties its
 record.
+
+The new ZTS test block_cloning_clone_concurrent_write clones a block and
+writes two disjoint 8K ranges of it at once, 50 times, with a zinject
+delay so that both writers wait in the read of the cloned block. It is
+a race: without the fix it hit the double add in 5 of 6 runs here
+(Linux 7.3 with CONFIG_LIST_HARDENED and CONFIG_BUG_ON_DATA_CORRUPTION).
 
 Assisted-by: Claude Code:claude-opus-5-5
 Signed-off-by: Mark Ruvald Pedersen <wabsie@gmail.com>

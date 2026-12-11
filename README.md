@@ -44,8 +44,15 @@ master's write path differs from 2.4 here and this was not traced
 further. The EIO itself is the same bug (a NOFILL dbuf without its clone
 record), and the patch fixes both.
 
-`block_cloning_clone_concurrent_write` is a race. Without the fix it
-<!-- RACE -->
+`block_cloning_clone_concurrent_write` is a race. Without the fix it hit
+`list_add double add` in 5 of 6 runs at 50 rounds (3 of 4 at an earlier
+10 rounds), on both branches; with the fix it passed every run.
+`block_cloning_clone_trunc_write` fails deterministically without the fix:
+
+```
+dd: error writing '/testpool/file.trunc128k.1': Input/output error
+ERROR: write_at /var/tmp/bclone_trunc_write/cc /testpool/file.trunc128k.1 131072 8192 exited 1
+```
 
 The stock failure, verbatim from the serial log (`nix run .#zfs24-before`;
 xfs_io writes in 4K pieces, sed in 8K):
@@ -163,7 +170,7 @@ undirty only if the record is still the clone's.
 ### On any machine with ZFS (no VM)
 
 ```sh
-sudo ./repro.sh            # EIO case only; safe
+sudo ./repro.sh            # truncate-to-128K case only: EIO, no crash
 sudo ./repro.sh -c         # also the truncate-to-0 case: kernel BUG on an
                            # affected kernel, the pool may hang. VM only.
 ```
@@ -204,7 +211,10 @@ built with `--enable-debug` (ZFS assertions on). The `Justfile` has one
 recipe per command (`just --list`).
 
 Building one VM compiles OpenZFS twice (userland with the test suite, and
-the modules); the kernel comes from the nixpkgs binary cache.
+the modules); the kernel comes from the nixpkgs binary cache. Run from the
+git checkout (`.#...`), not as `path:.`: a path flake copies the whole
+directory, including `runs/` with the 16 GiB stress disk images, into the
+Nix store. `nix develop` gives `just` and `shellcheck`.
 
 ## The patches
 
@@ -238,7 +248,14 @@ Both tests are in `tests/runfiles/linux.run` (they read
   `scripts/zfs-tests.sh`, which refuses to run as root and needs
   passwordless sudo; `vm/zts.sh` sets the same environment.
 - `block_cloning_clone_concurrent_write` makes the bug-2 race likely, not
-  certain (see Results for how it behaves without the fix).
+  certain (5 of 6 runs without the fix, see Results).
+- Stress ran 1 h per mix and branch with 4 vCPUs; the unfixed code failed
+  within seconds in the same setup. The stress mixes stop at the first
+  failed sed, so they do not tell whether master would also reach the
+  NULL copy under load.
+- The patch files' commit messages were last edited after the runs above
+  (code unchanged): a fresh `nix build` recompiles the modules from the
+  same code.
 - Not addressed: `dmu_buf_will_dirty_flags()` still ignores `dbuf_read()`
   errors; a NOFILL dbuf reached by some other path would still copy to
   NULL. A possible follow-up is to turn the level-0 state ASSERT at the
