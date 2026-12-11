@@ -21,7 +21,86 @@ Everything here is pinned and builds with Nix: a QEMU/KVM VM with a stock
 nixpkgs kernel and upstream OpenZFS (master, zfs-2.4-release), each
 unpatched ("before") and with the patches in `patches/` ("after").
 
-<!-- RESULTS -->
+## Results
+
+Linux 7.3.8 from nixpkgs (`CONFIG_HARDENED_USERCOPY=y`,
+`CONFIG_LIST_HARDENED=y`, `CONFIG_BUG_ON_DATA_CORRUPTION=y`), 4 vCPUs,
+4 GiB, OpenZFS built from the pinned commits; "after" = the two patches
+in `patches/`.
+
+| run | zfs-2.4-release (2.4.5) before | after | master before | after |
+|---|---|---|---|---|
+| `repro -c -n 3` | FAIL: EIO, then usercopy BUG on the first truncate-to-0 round | PASS 6/6 rounds | FAIL: EIO in all 4 rounds, truncate to 128K and to 0 | PASS 6/6 rounds |
+| `zts` | FAIL: `clone_trunc_write` (EIO), `clone_concurrent_write`: `list_add double add` BUG | PASS | FAIL: `clone_trunc_write` (EIO), `clone_concurrent_write` see below | PASS |
+| `stress clone` | usercopy BUG (sed) about 1 s into the run | PASS, 3600 s (700k clones, 68k sed runs) | sed EIO after 6 s | PASS, 3600 s (684k clones, 67k sed runs) |
+| `stress copyrange` | sed EIO after 21 s | PASS, 3600 s (572k copies, 52k sed runs) | sed EIO after 16 s | PASS, 3600 s (527k copies, 50k sed runs) |
+
+`*-after-debug` (`--enable-debug`, ZFS assertions on, including the new
+one in `dbuf_free_range()`): `repro -c -n 5` and `zts` PASS on both
+branches.
+
+On master the truncate-to-0 case ends in EIO instead of the NULL copy:
+master's write path differs from 2.4 here and this was not traced
+further. The EIO itself is the same bug (a NOFILL dbuf without its clone
+record), and the patch fixes both.
+
+`block_cloning_clone_concurrent_write` is a race. Without the fix it
+<!-- RACE -->
+
+The stock failure, verbatim from the serial log (`nix run .#zfs24-before`;
+xfs_io writes in 4K pieces, sed in 8K):
+
+```
+nofill-repro: r1-trunc131072: FAIL (truncate to 131072): write at 128K: pwrite: Input/output error
+nofill-repro: r1-trunc0: writing 8K at 128K after truncate to 0 (an affected kernel BUGs here)
+[    5.976371] usercopy: Kernel memory overwrite attempt detected to null address (offset 0, size 4096)!
+[    5.976478] ------------[ cut here ]------------
+[    5.976482] kernel BUG at mm/usercopy.c:102!
+[    5.976493] Oops: invalid opcode: 0000 [#1] SMP PTI
+[    5.989813] CPU: 1 UID: 0 PID: 219 Comm: xfs_io Tainted: P           OE       7.3.8 #1-NixOS PREEMPT(lazy)
+[    6.005705] RIP: 0010:usercopy_abort+0x7b/0x7d
+[    6.054384] Call Trace:
+[    6.055803]  <TASK>
+[    6.057102]  __check_object_size.cold+0x2d/0xd1
+[    6.059690]  zfs_uiomove_iter+0xac/0x100 [zfs]
+[    6.062773]  dmu_write_uio_dnode+0xfc/0x380 [zfs]
+[    6.066565]  zfs_write+0x5ac/0xe10 [zfs]
+[    6.069388]  zpl_iter_write+0x14f/0x1c0 [zfs]
+[    6.072456]  vfs_write+0x284/0x570
+[    6.074420]  __x64_sys_pwrite64+0xaa/0x100
+```
+
+The same from the stress run (`stress 1800 clone`, zfs-2.4 before):
+
+```
+[    6.214037] usercopy: Kernel memory overwrite attempt detected to null address (offset 0, size 8192)!
+[    6.214104] kernel BUG at mm/usercopy.c:102!
+[    6.219097] CPU: 2 UID: 0 PID: 1747 Comm: sed Tainted: P           OE       7.3.8 #1-NixOS PREEMPT(lazy)
+[    6.224917] RIP: 0010:usercopy_abort+0x7b/0x7d
+[    6.244277]  zfs_uiomove_iter+0xac/0x100 [zfs]
+[    6.245404]  dmu_write_uio_dnode+0xfc/0x380 [zfs]
+[    6.246564]  zfs_write+0x5ac/0xe10 [zfs]
+[    6.247549]  zpl_iter_write+0x14f/0x1c0 [zfs]
+[    6.248612]  vfs_write+0x284/0x570
+[    6.249309]  ksys_write+0x7b/0x110
+```
+
+Bug 2 (ZTS `block_cloning_clone_concurrent_write`, zfs-2.4 before):
+
+```
+[    6.968743] list_add double add: new=ffff88b139f805e0, prev=ffff88b139f805e0, next=ffff88b13afd3708.
+[    6.968812] kernel BUG at lib/list_debug.c:35!
+[    6.978941] CPU: 0 UID: 0 PID: 440 Comm: dd Tainted: P           OE       7.3.8 #1-NixOS PREEMPT(lazy)
+[    6.990621] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[    7.028568] Call Trace:
+[    7.030539]  dbuf_dirty.cold+0xf/0x37 [zfs]
+[    7.032704]  dmu_write_uio_dnode+0xe1/0x380 [zfs]
+[    7.035143]  zfs_write+0x5ac/0xe10 [zfs]
+```
+
+The stress mixes stop at the first failed sed, so "before" times are the
+time to the first EIO (or the kernel BUG, whichever comes first).
+
 
 ## Affected versions
 
@@ -126,6 +205,20 @@ recipe per command (`just --list`).
 
 Building one VM compiles OpenZFS twice (userland with the test suite, and
 the modules); the kernel comes from the nixpkgs binary cache.
+
+## The patches
+
+`patches/master/` (on `d77312f9`) and `patches/zfs-2.4/` (on `443d76f0`),
+`git am`-clean on their base; the code changes are identical, the 2.4
+series differs only in the runfile and Makefile.am context.
+
+1. `Free of a cloned block must not leave the dbuf NOFILL` (bug 1, with
+   ZTS `block_cloning_clone_trunc_write`)
+2. `dmu_buf_will_dirty: undirty only the clone's record` (bug 2, with ZTS
+   `block_cloning_clone_concurrent_write`)
+
+Both tests are in `tests/runfiles/linux.run` (they read
+`/proc/spl/kstat/zfs/<pool>/txgs` and use `fallocate -p` / `dmesg`).
 
 ## Layout
 
