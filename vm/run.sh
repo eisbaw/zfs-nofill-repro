@@ -54,6 +54,13 @@ if [ "$mode" = stress ]; then
     disk=$run_dir/$NOFILL_NAME-disk.raw
     [ -e "$disk" ] || truncate -s 16G "$disk"
     drives=(-drive "file=$disk,if=virtio,format=raw,cache=unsafe,aio=threads")
+elif [ "$mode" = zts ]; then
+    # The guest's /var/tmp (the ZTS vdev files and test files): a sparse
+    # image, new for each run and removed after it.
+    disk=$run_dir/$NOFILL_NAME-zts-$stamp.raw
+    truncate -s 32G "$disk"
+    trap 'rm -f "$disk"' EXIT
+    drives=(-drive "file=$disk,if=virtio,format=raw,cache=unsafe,aio=threads")
 fi
 
 echo "nofill-run: $NOFILL_NAME $mode ${args:-} (${cpus} cpus, $mem), log $log" >&2

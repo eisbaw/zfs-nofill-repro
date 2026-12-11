@@ -50,6 +50,12 @@ if [ "${tests[0]}" = tags ]; then
     python3 "$STF_TOOLS/bin/test-runner.py" \
         -c "$STF_SUITE/../runfiles/common.run,$STF_SUITE/../runfiles/linux.run" \
         -T "$tags" -i "$STF_SUITE" -I 1 2>&1 | tee "$FILEDIR/zts.out"
+    # A test-runner that died (e.g. ENOSPC) is no verdict at all.
+    if grep -aq '^Traceback' "$FILEDIR/zts.out" ||
+        ! grep -aq '^Results Summary' "$FILEDIR/zts.out"; then
+        echo "nofill-zts: FAIL (test-runner did not finish)"
+        exit 1
+    fi
     # Every test's own result line:
     # "[TIME] Test: PATH (run as USER) [RUNTIME] [RESULT]", maybe " (RERAN)"
     results=$(grep -aE '^\[[^]]*\] Test( \([^)]*\))?: ' "$FILEDIR/zts.out" || true)

@@ -75,6 +75,12 @@ stress)
     zpool status -x stress
     ;;
 zts)
+    # /var/tmp on the virtio disk: a tmpfs of 75% of RAM is too small for
+    # the vdev files of whole test groups.
+    [ -b /dev/vda ] || fail "zts needs the virtio disk"
+    umount /var/tmp || fail "umount /var/tmp"
+    mkfs.xfs -q -f /dev/vda || fail "mkfs.xfs"
+    mount /dev/vda /var/tmp || fail "mount /var/tmp"
     # shellcheck disable=SC2086
     bash "$NOFILL_ZTS" $args
     say "zts exited with $?"
