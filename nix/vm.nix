@@ -24,9 +24,23 @@ let
     rootModules = [ "virtio_pci" "virtio_blk" "zfs" ];
   };
 
+  # test-runner runs every command of the official runfiles through
+  # "sudo [--preserve-env=...] [-n] [-E] -u USER [env VAR=...] CMD". The
+  # guest is root-only: drop the options and run CMD as root.
+  sudoShim = pkgs.writeShellScriptBin "sudo" ''
+    while [ $# -gt 0 ]; do
+      case $1 in
+      -u) shift 2 ;;
+      -*) shift ;;
+      *) break ;;
+      esac
+    done
+    exec "$@"
+  '';
+
   guestTools = with pkgs; [
     bash coreutils util-linux gnugrep gnused gawk findutils diffutils procps
-    kmod xfsprogs ksh python3 file which hostname
+    kmod xfsprogs ksh python3 file which hostname sudoShim
     user "${user}/share/zfs/zfs-tests"
   ];
 

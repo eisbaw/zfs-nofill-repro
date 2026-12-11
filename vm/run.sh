@@ -7,14 +7,16 @@
 #                                   i.e. the EIO and the NULL-write case)
 #   <app> stress SECONDS MIX        stress.sh (MIX: clone or copyrange)
 #   <app> zts [TEST...]             the ZTS tests via test-runner
+#   <app> zts tags TAG...           the official runfiles' tests with TAGs
 #
 # Environment: NOFILL_RUN_DIR (logs and the stress disk image, default
-# ./runs), VM_CPUS (default 4), VM_MEM (default 4G).
+# ./runs), VM_CPUS (default 4), VM_MEM (default 4G), VM_TIMEOUT (zts,
+# seconds, default 7200).
 #
 # Exit status: 0 PASS, 1 FAIL (bug reproduced: a failed check or a kernel
 # BUG/oops/panic), 2 no verdict (timeout, crash of the harness), 3 usage.
 
-usage() { sed -n '7,10s/^# \{0,1\}//p' "$0" >&2; exit 3; }
+usage() { sed -n '7,11s/^# \{0,1\}//p' "$0" >&2; exit 3; }
 
 mode=${1:-repro}
 [ $# -gt 0 ] && shift
@@ -29,7 +31,7 @@ stress)
     timeout=$(( $1 + 1800 ))
     ;;
 zts)
-    timeout=7200
+    timeout=${VM_TIMEOUT:-7200}
     ;;
 *) usage ;;
 esac

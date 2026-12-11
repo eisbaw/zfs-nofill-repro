@@ -6,7 +6,10 @@
 #
 # Usage: bash zts.sh [TEST...]   (names under tests/functional/block_cloning;
 #                                 default: the two tests of this repo)
-# Prints "nofill-zts: PASS|FAIL" and exits 0 or 1.
+#        bash zts.sh tags TAG... (the tests of the official runfiles,
+#                                 common.run and linux.run, with these tags)
+# Prints "nofill-zts: PASS|FAIL" and exits 0 or 1; with tags, FAIL if any
+# test is not PASS or SKIP, and lists those tests.
 set -u
 
 zfs_share=$NOFILL_ZFS_SHARE
@@ -31,6 +34,31 @@ done
 export DISKS=${DISKS# }
 # shellcheck disable=SC1091
 . "$STF_SUITE/include/default.cfg"
+
+if [ "${tests[0]}" = tags ]; then
+    tags=$(IFS=,; echo "${tests[*]:1}")
+    python3 "$STF_TOOLS/bin/test-runner.py" \
+        -c "$STF_SUITE/../runfiles/common.run,$STF_SUITE/../runfiles/linux.run" \
+        -T "$tags" -i "$STF_SUITE" -I 1 2>&1 | tee "$FILEDIR/zts.out"
+    # Every test's own result line:
+    # "[TIME] Test: PATH (run as USER) [RUNTIME] [RESULT]", maybe " (RERAN)"
+    results=$(grep -aE '^\[[^]]*\] Test( \([^)]*\))?: ' "$FILEDIR/zts.out" || true)
+    bad=$(grep -avE '\[(PASS|SKIP)\]( \(RERAN\))?$' <<< "$results" || true)
+    echo "nofill-zts: results: $(grep -cE '\[PASS\]( \(RERAN\))?$' <<< "$results") PASS," \
+        "$(grep -cE '\[SKIP\]( \(RERAN\))?$' <<< "$results") SKIP"
+    if [ -z "$bad" ]; then
+        echo "nofill-zts: PASS (tags $tags)"
+        exit 0
+    fi
+    printf 'nofill-zts: not passed: %s\n' "$bad"
+    find "$FILEDIR/test_results" -type f -name merged | sort | while read -r f; do
+        grep -q '^\(ERROR\|FAIL\)\|log_fail\|ABORT' "$f" || continue
+        echo "--- $f"
+        tail -n 40 "$f"
+    done
+    echo "nofill-zts: FAIL (tags $tags)"
+    exit 1
+fi
 
 runfile=$FILEDIR/nofill.run
 dir=tests/functional/block_cloning
