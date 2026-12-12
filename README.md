@@ -69,7 +69,7 @@ same with `--enable-debug` (ZFS assertions on, including the new one in
 | `repro -c -n 3` | FAIL: EIO, then usercopy BUG on the first truncate-to-0 round | PASS | FAIL: EIO in all 6 rounds, truncate to 128K and to 0 | PASS |
 | `zts block_cloning_clone_trunc_write` | FAIL (EIO) | PASS 2/2 each | FAIL (EIO) | PASS 3/3 each |
 | `zts block_cloning_concurrent_write` (PR #19813) | `list_add double add` BUG | PASS 2/2 each | `list_add double add` BUG | PASS 3/3 each |
-| `zts tags` (10 groups, below) | | | | after-debug: ZTS_TAGS_RESULT |
+| `zts tags` (10 groups, below) | | | | after-debug: PASS, 160 tests, 2 skipped (io_uring, libaio) |
 
 The `zts tags` run covers the official runfiles' groups block_cloning,
 bclone, cp_files, direct, truncate, mmap, fallocate, io, dedup and arc.
