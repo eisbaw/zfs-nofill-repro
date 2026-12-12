@@ -1,4 +1,4 @@
-From db5773a03d0c67ac984b85fac45314386ea50974 Mon Sep 17 00:00:00 2001
+From d31376a23191401e23b24ff977cf93f4b58511ec Mon Sep 17 00:00:00 2001
 From: Will Rouesnel <wrouesnel@wrouesnel.com>
 Date: Sat, 7 Nov 2026 18:22:38 +1100
 Subject: [PATCH 3/3] Redirty a block cloned in this txg under db_mtx
@@ -34,10 +34,10 @@ Signed-off-by: Will Rouesnel <wrouesnel@wrouesnel.com>
  1 file changed, 74 insertions(+), 29 deletions(-)
 
 diff --git a/module/zfs/dbuf.c b/module/zfs/dbuf.c
-index 5c84ec575..9fb901bdc 100644
+index ec30db087..d9910a687 100644
 --- a/module/zfs/dbuf.c
 +++ b/module/zfs/dbuf.c
-@@ -2279,18 +2279,74 @@ dbuf_release_bp(dmu_buf_impl_t *db)
+@@ -2280,18 +2280,74 @@ dbuf_release_bp(dmu_buf_impl_t *db)
  	mutex_exit(&db->db_mtx);
  }
  
@@ -113,7 +113,7 @@ index 5c84ec575..9fb901bdc 100644
  		/*
  		 * If this buffer has already been written out,
  		 * we now need to reset its state.
-@@ -2447,7 +2503,7 @@ dbuf_dirty(dmu_buf_impl_t *db, dmu_tx_t *tx)
+@@ -2448,7 +2504,7 @@ dbuf_dirty(dmu_buf_impl_t *db, dmu_tx_t *tx)
  	if (dr_next && dr_next->dr_txg == tx->tx_txg) {
  		DB_DNODE_EXIT(db);
  
@@ -122,7 +122,7 @@ index 5c84ec575..9fb901bdc 100644
  		mutex_exit(&db->db_mtx);
  		return (dr_next);
  	}
-@@ -2783,7 +2839,6 @@ void
+@@ -2784,7 +2840,6 @@ void
  dmu_buf_will_dirty_flags(dmu_buf_t *db_fake, dmu_tx_t *tx, dmu_flags_t flags)
  {
  	dmu_buf_impl_t *db = (dmu_buf_impl_t *)db_fake;
@@ -130,7 +130,7 @@ index 5c84ec575..9fb901bdc 100644
  
  	ASSERT(tx->tx_txg != 0);
  	ASSERT(!zfs_refcount_is_zero(&db->db_holds));
-@@ -2800,23 +2855,17 @@ dmu_buf_will_dirty_flags(dmu_buf_t *db_fake, dmu_tx_t *tx, dmu_flags_t flags)
+@@ -2801,23 +2856,17 @@ dmu_buf_will_dirty_flags(dmu_buf_t *db_fake, dmu_tx_t *tx, dmu_flags_t flags)
  		 * go through dmu_buf_will_dirty().
  		 */
  		dbuf_dirty_record_t *dr = dbuf_find_dirty_eq(db, tx->tx_txg);
@@ -165,7 +165,7 @@ index 5c84ec575..9fb901bdc 100644
  		}
  	}
  	mutex_exit(&db->db_mtx);
-@@ -2827,17 +2876,13 @@ dmu_buf_will_dirty_flags(dmu_buf_t *db_fake, dmu_tx_t *tx, dmu_flags_t flags)
+@@ -2828,17 +2877,13 @@ dmu_buf_will_dirty_flags(dmu_buf_t *db_fake, dmu_tx_t *tx, dmu_flags_t flags)
  	DB_DNODE_EXIT(db);
  
  	/*

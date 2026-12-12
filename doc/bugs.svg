@@ -105,8 +105,8 @@
     <text x="37" y="411" class="mono">write(): Input/output error</text>
 
     <rect x="485" y="355" width="440" height="62" rx="6" class="bad"/>
-    <text x="497" y="377" class="b">After a truncate to 0 (sed's case)</text>
-    <text x="497" y="396">The EIO is ignored; the data is copied to NULL:</text>
+    <text x="497" y="377" class="b">After a truncate to 0 (sed's case; master: EIO)</text>
+    <text x="497" y="396">zfs-2.4: the EIO is ignored, the data copied to NULL:</text>
     <text x="497" y="411" class="mono red">kernel BUG: usercopy: ... null address</text>
   </g>
 

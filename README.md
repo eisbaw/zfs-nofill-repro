@@ -67,17 +67,20 @@ same with `--enable-debug` (ZFS assertions on).
 |---|---|---|
 | `repro -c -n 3` | FAIL: EIO in all 6 rounds, truncate to 128K and to 0 | PASS |
 | `zts block_cloning_clone_trunc_write` | FAIL (EIO) | PASS each |
-| the same, its truncate-to-0 and its punch variant each run alone | FAIL each | |
 | the same, with patch 0001 alone (no #19813) | | PASS each |
 | `zts block_cloning_concurrent_write` (PR #19813) | not yet run (zfs-2.4.5: `list_add double add` BUG) | PASS each |
 
-On master the truncate-to-0 case ends in EIO rather than the NULL copy
-of zfs-2.4; where master returns that EIO was not traced. It is the same
-bug (a NOFILL dbuf without its clone record), and the patch fixes both.
+On master the truncate-to-0 case ends in EIO rather than the usercopy
+BUG of zfs-2.4. Master's `zfs_uiomove_iter()` skips the hardened
+usercopy check (upstream 3a67db314), so the copy to NULL may still
+happen there, fault, and leave the retried write to fail its pre-read
+with EIO; this was not traced. It is the same bug (a NOFILL dbuf
+without its clone record), and the patch fixes both.
 
-Not yet run with these patches: the ZTS groups below on a debug build,
-zfs-2.4 (before and after), the stress runs and `scripts/zloop.sh`.
-`make checkstyle` and `scripts/commitcheck.sh` pass on patch 0001.
+Not yet run with these patches: the ZTS groups block_cloning, bclone,
+cp_files, direct, truncate, mmap, fallocate, io, dedup and arc on a debug
+build, zfs-2.4 (before and after), the stress runs and
+`scripts/zloop.sh`. `make checkstyle` passes on patch 0001.
 
 `block_cloning_clone_trunc_write` fails deterministically without the
 fix. Each of its runs counts only if the txgs lined up (txg N-1 still
@@ -162,7 +165,8 @@ zfs-2.3-release has the same `dbuf_free_range()`, `dbuf_undirty()` and
 Direct I/O write leaves a dbuf `DB_NOFILL` only while it is in flight,
 under a range lock that excludes a free of the block, so it does not
 reach bug 1. An embedded or redacted block written by `zfs receive` and
-freed in the same txg can (by reading the code; not tested here).
+freed in the same txg might (by reading the code; no sequence reaching
+it was found).
 
 ## Bug 1: the sequence
 
@@ -173,7 +177,7 @@ Block B of a file (recordsize 128K), with the previous txg still syncing:
 | N-1 | buffered write into B | CACHED; dirty record N-1 with data, syncing |
 | N | clone into B (`dmu_brt_clone`) | NOFILL; record N with `dr_brtwrite` (override BP) |
 | N | truncate over B (`dnode_free_range` -> `dbuf_free_range`) | `dbuf_undirty()` drops record N; `if (DB_NOFILL) continue` keeps NOFILL; record N-1 keeps the dbuf alive |
-| N | partial write into B | `dbuf_read()` -> `dmu_buf_get_bp_from_dbuf()`: NOFILL, head record has no override -> `EIO` |
+| N | partial write into B | `dbuf_read()` -> `dmu_buf_get_bp_from_dbuf()`: NOFILL, head record not a clone -> `EIO` |
 
 What the write does with that `EIO` depends on `dn_maxblkid`:
 
@@ -183,7 +187,8 @@ What the write does with that `EIO` depends on `dn_maxblkid`:
 - On zfs-2.4, a free of the whole file (truncate to 0) sets `dn_maxblkid`
   to 0 and the pre-read is skipped. `dmu_buf_will_dirty()` ignores the
   `EIO`, `dbuf_dirty()` adds a record without data, and the copy goes to
-  `db_data == NULL`. On master this write fails with `EIO` as well.
+  `db_data == NULL`. On master this write ends in `EIO` instead (see
+  Results).
 
 `sed ... > file` produces exactly this: `O_TRUNC`, then 8K writes; its
 first write into block 1 (offset 131072) is the one that crashes.
@@ -259,8 +264,9 @@ one in place under `db_mtx`, so the block stays dirty throughout. Patches
 
 ```sh
 sudo ./repro.sh            # truncate-to-128K case only: EIO, no crash
-sudo ./repro.sh -c         # also the truncate-to-0 case: kernel BUG on an
-                           # affected kernel, the pool may hang. VM only.
+sudo ./repro.sh -c         # also the truncate-to-0 case: kernel BUG on
+                           # zfs-2.4 with hardened usercopy, the pool may
+                           # hang. VM only.
 ```
 
 `repro.sh` creates its own pool on a sparse file vdev under
@@ -282,7 +288,8 @@ nix run .#zfs24-after     # zfs-2.4-release, patched
 Each app boots the VM (4 vCPUs, 4 GiB; `VM_CPUS`, `VM_MEM`), runs
 `repro.sh -c -n 3` in it, echoes the serial console, keeps it in
 `runs/<vm>-<mode>-<time>.log` (`NOFILL_RUN_DIR`), and ends with
-`nofill-run: <vm> <mode>: PASS|FAIL`. Exit status as above. The guest
+`nofill-run: <vm> <mode>: PASS|FAIL`, or "no verdict" (exit 2) when the
+log has none, e.g. a test that did not run. Exit status as above. The guest
 panics on any oops, BUG or WARN, so a kernel failure ends the run with
 the stock message in the log.
 

@@ -1,4 +1,4 @@
-From d595bd61e86b8f0b7bee2d2cc3b4a18fa8662a6b Mon Sep 17 00:00:00 2001
+From a0c0bd8077ef36db370817fd6c573a558efefe30 Mon Sep 17 00:00:00 2001
 From: Mark Ruvald Pedersen <wabsie@gmail.com>
 Date: Fri, 11 Dec 2026 10:48:49 +0100
 Subject: [PATCH 1/3] Free of a cloned block must not leave the dbuf NOFILL
@@ -17,34 +17,37 @@ NOFILL with only that ordinary record:
   txg N    partial write into block B
 
 dbuf_read() of this dbuf fails with EIO: dmu_buf_get_bp_from_dbuf()
-finds NOFILL but no override in the head record. While the dnode still
-covers block B (dn_maxblkid >= B: a truncate to 128K or a hole punch),
-dmu_tx_count_write() pre-reads the block and the write fails with EIO.
-On zfs-2.4, after a free of the whole file (dn_maxblkid 0, the
+finds NOFILL and a head record that is not a clone. While the dnode
+still covers block B (dn_maxblkid >= B: a truncate to 128K or a hole
+punch), dmu_tx_count_write() pre-reads the block and the write fails
+with EIO. On zfs-2.4, after a free of the whole file (dn_maxblkid 0, the
 pre-read skipped), dmu_buf_will_dirty() ignores the EIO, dbuf_dirty()
-adds a record without data and the write copies into db_data == NULL.
-On Linux with CONFIG_HARDENED_USERCOPY:
+adds a record without data and the write copies into db_data == NULL. On
+Linux with CONFIG_HARDENED_USERCOPY:
 
   usercopy: Kernel memory overwrite attempt detected to null address
   (offset 0, size 8192)!
 
 seen with sed writing a file while cp/copy_file_range or FICLONERANGE
-clones blocks into it. On master that write fails with EIO as well.
+clones blocks into it. On master, where zfs_uiomove_iter() skips the
+hardened usercopy check, the write fails with EIO instead; this was not
+traced, but a copy to NULL that faults and a retried write that then
+pre-reads the block would explain it.
 
 When dbuf_undirty() has dropped a record of this txg and the dbuf is
 NOFILL, make it DB_UNCACHED. Its next read then finds the pending free
 in dbuf_read_hole() and returns zeros, which is what the block holds in
-txg N. That state already exists: dbuf_free_range() leaves a CACHED
-dbuf held only by older dirty records in it through dbuf_fix_old_data()
+txg N. That state already exists: dbuf_free_range() leaves a CACHED dbuf
+held only by older dirty records in it through dbuf_fix_old_data()
 (UNCACHED, no db_buf or db_data, the older record owning the old ARC
 buffer, a pending free in txg N), and dmu_buf_will_fill_flags() and
 dbuf_assign_arcbuf() already turn a NOFILL dbuf into UNCACHED after
-undirtying the clone. The same applies to the NOFILL dbuf of an
-embedded or redacted block written by a receive, whose record is not a
-clone either. If the head record left is an older clone (clone in
-N-1, clone again in N, free in N), the read of the UNCACHED dbuf also
-returns zeros: dbuf_is_hole() checks the frees after that record's
-txg with dnode_block_freed_after().
+undirtying the clone. The same applies to the NOFILL dbuf of an embedded
+or redacted block written by a receive, whose record is not a clone
+either (by reading the code; no sequence reaching it was found). If the
+head record left is an older clone (clone in N-1, clone again in N, free
+in N), the read of the UNCACHED dbuf also returns zeros: dbuf_is_hole()
+checks the frees after that record's txg with dnode_block_freed_after().
 
 A NOFILL dbuf without a record of this txg is left as it was: it may
 be in dmu_buf_will_clone_or_dio() between setting NOFILL and dirtying
@@ -64,15 +67,15 @@ the neighbouring paths.
 Assisted-by: Claude Code:claude-opus-5-5
 Signed-off-by: Mark Ruvald Pedersen <wabsie@gmail.com>
 ---
- module/zfs/dbuf.c                             |  16 ++
+ module/zfs/dbuf.c                             |  17 ++
  tests/runfiles/linux.run                      |   2 +-
  tests/zfs-tests/tests/Makefile.am             |   1 +
- .../block_cloning_clone_trunc_write.ksh       | 258 ++++++++++++++++++
- 4 files changed, 276 insertions(+), 1 deletion(-)
+ .../block_cloning_clone_trunc_write.ksh       | 259 ++++++++++++++++++
+ 4 files changed, 278 insertions(+), 1 deletion(-)
  create mode 100755 tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
 
 diff --git a/module/zfs/dbuf.c b/module/zfs/dbuf.c
-index 58d8121b1..f20effd79 100644
+index 58d8121b1..8ccada528 100644
 --- a/module/zfs/dbuf.c
 +++ b/module/zfs/dbuf.c
 @@ -2032,6 +2032,7 @@ dbuf_free_range(dnode_t *dn, uint64_t start_blkid, uint64_t end_blkid,
@@ -91,17 +94,18 @@ index 58d8121b1..f20effd79 100644
  		if (dbuf_undirty(db, tx)) {
  			/* mutex has been dropped and dbuf destroyed */
  			continue;
-@@ -2069,6 +2071,20 @@ dbuf_free_range(dnode_t *dn, uint64_t start_blkid, uint64_t end_blkid,
+@@ -2069,6 +2071,21 @@ dbuf_free_range(dnode_t *dn, uint64_t start_blkid, uint64_t end_blkid,
  		    db->db_state == DB_NOFILL ||
  		    db->db_state == DB_EVICTING) {
  			ASSERT0P(db->db.db_data);
 +			/*
-+			 * A NOFILL dbuf's data is in its head dirty record.
++			 * A read of a NOFILL dbuf with dirty records needs a
++			 * clone at their head (dmu_buf_get_bp_from_dbuf()).
 +			 * If dbuf_undirty() dropped this txg's record, an
-+			 * older record without that data may be left at the
-+			 * head, and reads would fail with EIO. As UNCACHED,
-+			 * reads see the pending free. A NOFILL dbuf with no
-+			 * record of this txg may not be dirtied yet (see
++			 * older record that is not a clone may be left there,
++			 * and reads would fail with EIO. As UNCACHED, reads
++			 * see the pending free. A NOFILL dbuf with no record
++			 * of this txg may not be dirtied yet (see
 +			 * dmu_buf_will_clone_or_dio()) and is left alone.
 +			 */
 +			if (dropped && db->db_state == DB_NOFILL) {
@@ -139,10 +143,10 @@ index 6a39321c6..533b60537 100644
  	functional/block_cloning/block_cloning_avail_during_sync.ksh \
 diff --git a/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
 new file mode 100755
-index 000000000..fd55bccb3
+index 000000000..9df68a04b
 --- /dev/null
 +++ b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,259 @@
 +#!/bin/ksh -p
 +# SPDX-License-Identifier: CDDL-1.0
 +#
@@ -310,6 +314,7 @@ index 000000000..fd55bccb3
 +	fi
 +	if [[ $(open_txg) != $prev ]]; then
 +		log_note "txg $prev closed during the write, repeating"
++		log_must rm -f $file
 +		return 1
 +	fi
 +	start_slow_sync $prev

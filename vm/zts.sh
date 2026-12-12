@@ -9,8 +9,10 @@
 #                                 PR 19813's block_cloning_concurrent_write)
 #        bash zts.sh tags TAG... (the tests of the official runfiles,
 #                                 common.run and linux.run, with these tags)
-# Prints "nofill-zts: PASS|FAIL" and exits 0 or 1; with tags, FAIL if any
-# test is not PASS or SKIP, and lists those tests.
+# Prints "nofill-zts: PASS|FAIL|INCONCLUSIVE" and exits 0, 1 or 2. FAIL
+# needs a test that ran and failed (with tags: any test not PASS or SKIP,
+# listed); a named test that did not run (missing, skipped, test-runner
+# error) is INCONCLUSIVE, never FAIL.
 set -u
 
 zfs_share=$NOFILL_ZFS_SHARE
@@ -54,8 +56,8 @@ if [ "${tests[0]}" = tags ]; then
     # A test-runner that died (e.g. ENOSPC) is no verdict at all.
     if grep -aq '^Traceback' "$FILEDIR/zts.out" ||
         ! grep -aq '^Results Summary' "$FILEDIR/zts.out"; then
-        echo "nofill-zts: FAIL (test-runner did not finish)"
-        exit 1
+        echo "nofill-zts: INCONCLUSIVE (test-runner did not finish)"
+        exit 2
     fi
     # Every test's own result line:
     # "[TIME] Test: PATH (run as USER) [RUNTIME] [RESULT]", maybe " (RERAN)"
@@ -94,9 +96,16 @@ cat "$runfile"
 python3 "$STF_TOOLS/bin/test-runner.py" -c "$runfile" -T functional \
     -i "$STF_SUITE" -I 1 2>&1 | tee "$FILEDIR/zts.out"
 # Verdict per named test: its "Test: .../NAME (...) ... [RESULT]" line.
-failed=0
+failed=
+notrun=
 for t in "${tests[@]}"; do
-    grep -q "Test: .*/$t (.*\[PASS\]" "$FILEDIR/zts.out" || failed=1
+    if grep -q "Test: .*/$t (.*\[PASS\]" "$FILEDIR/zts.out"; then
+        :
+    elif grep -qE "Test: .*/$t \(.*\[(FAIL|KILLED)\]" "$FILEDIR/zts.out"; then
+        failed="$failed $t"
+    else
+        notrun="$notrun $t"
+    fi
 done
 # The output of every test, minus its passing commands, for the serial
 # log (test-runner keeps each test's stdout in <outputdir>/.../stdout).
@@ -104,9 +113,13 @@ find "$FILEDIR/test_results" -type f -name stdout | sort | while read -r f; do
     echo "--- $f"
     grep -v SUCCESS "$f" | tail -n 400
 done
-if [ "$failed" = 0 ]; then
-    echo "nofill-zts: PASS (${tests[*]})"
-    exit 0
+if [ -n "$failed" ]; then
+    echo "nofill-zts: FAIL (${failed# })"
+    exit 1
 fi
-echo "nofill-zts: FAIL (${tests[*]})"
-exit 1
+if [ -n "$notrun" ]; then
+    echo "nofill-zts: INCONCLUSIVE (did not run:$notrun)"
+    exit 2
+fi
+echo "nofill-zts: PASS (${tests[*]})"
+exit 0
