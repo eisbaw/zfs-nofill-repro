@@ -1,15 +1,15 @@
-From 6391a7a1b7f4608e153f3a3825c86b4a06ceb90c Mon Sep 17 00:00:00 2001
+From 17c257e2b8ee34623b9999e621fd7027eb9c8576 Mon Sep 17 00:00:00 2001
 From: Mark Ruvald Pedersen <wabsie@gmail.com>
 Date: Fri, 11 Dec 2026 10:48:49 +0100
-Subject: [PATCH 1/2] Free of a cloned block must not leave the dbuf NOFILL
+Subject: [PATCH 1/3] Free of a cloned block must not leave the dbuf NOFILL
 
-A block clone (or Direct I/O write) leaves the dbuf DB_NOFILL and
-dirties it with a record whose override BP holds the data. If the
-block is then freed in the same txg (truncate, O_TRUNC),
-dbuf_free_range() calls dbuf_undirty(), which drops that record, and
-skips the dbuf because it is NOFILL. When an older txg's dirty record
-keeps the dbuf alive (a buffered write of the block that is still
-syncing), the dbuf stays NOFILL with only that ordinary record:
+A block clone leaves the dbuf DB_NOFILL and dirties it with a record
+whose override BP holds the data. If the block is then freed in the
+same txg (truncate, O_TRUNC, hole punch), dbuf_free_range() calls
+dbuf_undirty(), which drops that record, and skips the dbuf because it
+is NOFILL. When an older txg's dirty record keeps the dbuf alive (a
+buffered write of the block that is still syncing), the dbuf stays
+NOFILL with only that ordinary record:
 
   txg N-1  buffered write into block B  (record with data, syncing)
   txg N    clone into block B           (NOFILL, brtwrite record)
@@ -17,12 +17,13 @@ syncing), the dbuf stays NOFILL with only that ordinary record:
   txg N    partial write into block B
 
 dbuf_read() of this dbuf fails with EIO: dmu_buf_get_bp_from_dbuf()
-finds NOFILL but no override in the head record. If the file still
-extends past block B, dmu_tx_count_write() pre-reads the block and the
-write fails with EIO. After a truncate to 0 dn_maxblkid is 0, the
-pre-read is skipped, dmu_buf_will_dirty() ignores the EIO, dbuf_dirty()
-adds a record without data and the write copies into db_data == NULL.
-On Linux with CONFIG_HARDENED_USERCOPY:
+finds NOFILL but no override in the head record. While the dnode still
+covers block B (dn_maxblkid >= B: a truncate to 128K or a hole punch),
+dmu_tx_count_write() pre-reads the block and the write fails with EIO.
+A free of the whole file sets dn_maxblkid to 0 and the pre-read is
+skipped; dmu_buf_will_dirty() then ignores the EIO, dbuf_dirty() adds
+a record without data and the write copies into db_data == NULL. On
+Linux with CONFIG_HARDENED_USERCOPY:
 
   usercopy: Kernel memory overwrite attempt detected to null address
   (offset 0, size 8192)!
@@ -30,53 +31,84 @@ On Linux with CONFIG_HARDENED_USERCOPY:
 seen with sed writing a file while cp/copy_file_range or FICLONERANGE
 clones blocks into it.
 
-Make such a dbuf DB_UNCACHED. Its next read then finds the pending
-free in dbuf_read_hole() and returns zeros, which is what the block
-holds in txg N. That state already exists: dbuf_free_range() leaves a
-CACHED dbuf held only by older dirty records in it through
-dbuf_fix_old_data() (UNCACHED, no db_buf or db_data, the older record
-owning the old ARC buffer, a pending free in txg N), and
-dmu_buf_will_fill_flags() and dbuf_assign_arcbuf() already turn a
-NOFILL dbuf into UNCACHED after undirtying the clone. If the head
-record is an older clone or Direct I/O write (clone in txg N-1,
-truncate in N), dbuf_read_hole() checks the frees after that record's
+When dbuf_undirty() has dropped a record of this txg and the dbuf is
+NOFILL, make it DB_UNCACHED. Its next read then finds the pending free
+in dbuf_read_hole() and returns zeros, which is what the block holds in
+txg N. That state already exists: dbuf_free_range() leaves a CACHED
+dbuf held only by older dirty records in it through dbuf_fix_old_data()
+(UNCACHED, no db_buf or db_data, the older record owning the old ARC
+buffer, a pending free in txg N), and dmu_buf_will_fill_flags() and
+dbuf_assign_arcbuf() already turn a NOFILL dbuf into UNCACHED after
+undirtying the clone. The same applies to the NOFILL dbuf of an
+embedded or redacted block written by a receive, whose record is not a
+clone either. If the head record left is an older clone (clone in
+N-1, free in N), dbuf_is_hole() checks the frees after that record's
 txg with dnode_block_freed_after() and also finds the free.
 
+A NOFILL dbuf without a record of this txg is left as it was: it may
+be in dmu_buf_will_clone_or_dio() between setting NOFILL and dirtying
+it, and must then not become UNCACHED (see #16052). Frees of a block
+are range-locked against a clone or Direct I/O write of it, so this
+does not happen through the ZPL, but the condition does not rely on
+it.
+
 The new ZTS test block_cloning_clone_trunc_write runs the sequence
-deterministically, holding txg N-1 in sync with a zinject I/O delay.
+deterministically, holding txg N-1 in sync with a zinject I/O delay,
+and repeats a run whose txgs did not line up. Its truncate-to-128K,
+truncate-to-0 and hole-punch variants fail without the fix; the
+full-block-write and clone-in-N-1 variants pass either way and cover
+the neighbouring paths.
 
 Assisted-by: Claude Code:claude-opus-5-5
 Signed-off-by: Mark Ruvald Pedersen <wabsie@gmail.com>
 ---
- module/zfs/dbuf.c                             |  20 ++
+ module/zfs/dbuf.c                             |  24 ++
  tests/runfiles/linux.run                      |   2 +-
  tests/zfs-tests/tests/Makefile.am             |   1 +
- .../block_cloning_clone_trunc_write.ksh       | 209 ++++++++++++++++++
- 4 files changed, 231 insertions(+), 1 deletion(-)
+ .../block_cloning_clone_trunc_write.ksh       | 254 ++++++++++++++++++
+ 4 files changed, 280 insertions(+), 1 deletion(-)
  create mode 100755 tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
 
 diff --git a/module/zfs/dbuf.c b/module/zfs/dbuf.c
-index 609dc271d..884e62985 100644
+index 609dc271d..8ceb9d9c5 100644
 --- a/module/zfs/dbuf.c
 +++ b/module/zfs/dbuf.c
-@@ -2070,6 +2070,26 @@ dbuf_free_range(dnode_t *dn, uint64_t start_blkid, uint64_t end_blkid,
+@@ -2032,6 +2032,7 @@ dbuf_free_range(dnode_t *dn, uint64_t start_blkid, uint64_t end_blkid,
+ 	uint64_t txg = tx->tx_txg;
+ 	avl_index_t where;
+ 	dbuf_dirty_record_t *dr;
++	boolean_t dropped;
+ 
+ 	if (end_blkid > dn->dn_maxblkid &&
+ 	    !(start_blkid == DMU_SPILL_BLKID || end_blkid == DMU_SPILL_BLKID))
+@@ -2061,6 +2062,7 @@ dbuf_free_range(dnode_t *dn, uint64_t start_blkid, uint64_t end_blkid,
+ 
+ 		/* found a level 0 buffer in the range */
+ 		mutex_enter(&db->db_mtx);
++		dropped = (dbuf_find_dirty_eq(db, txg) != NULL);
+ 		if (dbuf_undirty(db, tx)) {
+ 			/* mutex has been dropped and dbuf destroyed */
+ 			continue;
+@@ -2070,6 +2072,28 @@ dbuf_free_range(dnode_t *dn, uint64_t start_blkid, uint64_t end_blkid,
  		    db->db_state == DB_NOFILL ||
  		    db->db_state == DB_EVICTING) {
  			ASSERT0P(db->db.db_data);
 +			/*
-+			 * NOFILL says the newest data is in the head dirty
-+			 * record's override BP (block clone or Direct I/O).
-+			 * The block is now freed: dbuf_undirty() dropped
-+			 * this txg's record, if any, and an older record may
-+			 * still hold the dbuf. If that record has no
-+			 * override, dbuf_read() of a NOFILL dbuf fails with
-+			 * EIO, which dmu_buf_will_dirty() ignores before
-+			 * copying into the NULL db_data. As UNCACHED, its
-+			 * next read sees the pending free in
-+			 * dbuf_read_hole(), the same state
-+			 * dbuf_fix_old_data() leaves a CACHED dbuf in.
++			 * NOFILL says the newest data is in the override BP
++			 * of the head dirty record (a block clone, or an
++			 * embedded or redacted block from a receive). If
++			 * dbuf_undirty() just dropped this txg's record, an
++			 * older record may still hold the dbuf; if that one
++			 * has no override, dbuf_read() of a NOFILL dbuf
++			 * fails with EIO, which dmu_buf_will_dirty() ignores
++			 * before copying into the NULL db_data. As UNCACHED,
++			 * its next read sees the pending free in
++			 * dbuf_read_hole(), the state dbuf_fix_old_data()
++			 * leaves a CACHED dbuf in. A NOFILL dbuf without a
++			 * record of this txg is left alone: it may be in
++			 * dmu_buf_will_clone_or_dio(), not dirtied yet.
 +			 */
-+			if (db->db_state == DB_NOFILL) {
++			if (dropped && db->db_state == DB_NOFILL) {
 +				ASSERT(list_is_empty(&db->db_dirty_records) ||
 +				    ((dbuf_dirty_record_t *)list_head(
 +				    &db->db_dirty_records))->dr_txg < txg);
@@ -113,10 +145,10 @@ index 99b07b157..0a40620ca 100644
  	functional/block_cloning/block_cloning_avail_during_sync.ksh \
 diff --git a/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
 new file mode 100755
-index 000000000..a3568aed5
+index 000000000..2a88ef8c6
 --- /dev/null
 +++ b/tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,254 @@
 +#!/bin/ksh -p
 +# SPDX-License-Identifier: CDDL-1.0
 +#
@@ -142,7 +174,8 @@ index 000000000..a3568aed5
 +#	also after export/import, and the pool's accounting is unchanged.
 +#
 +#	Without the fix the dbuf stays DB_NOFILL without its clone record.
-+#	The partial write after a truncate to 128K fails with EIO; after a
++#	A partial write into the block fails with EIO while the dnode
++#	still covers the block (truncate to 128K, hole punch); after a
 +#	truncate to 0 it copies to a NULL db_data (Linux: usercopy BUG).
 +#
 +# STRATEGY:
@@ -153,9 +186,15 @@ index 000000000..a3568aed5
 +#	   syncing. In txg N clone a block into B, free B and write into B.
 +#	   - truncate to 128K, write 8K at 128K
 +#	   - truncate to 0, write 8K at 128K
-+#	   - punch a hole over B, read B (buffered and O_DIRECT), write 8K
++#	   - punch a hole over B, read B (O_DIRECT, then buffered), write
++#	     8K
 +#	   - truncate to 128K, write the full block B
 +#	   - clone into B in txg N-1 instead, truncate and write in N
++#	   The last two also pass without the fix (a full-block write and
++#	   a clone at the head take other paths); they cover the
++#	   neighbouring cases. A run counts only if the N-1 write went to
++#	   N-1, N-1 still synced after the write in N, and the clone, free
++#	   and write all went to N; others are repeated on a new file.
 +#	3. Verify each file's content, then again after export/import.
 +#	4. Remove the files; verify block cloning accounting is back to
 +#	   zero, zdb -b and a scrub find no errors.
@@ -170,11 +209,14 @@ index 000000000..a3568aed5
 +typeset TXGS=/proc/spl/kstat/zfs/$TESTPOOL/txgs
 +typeset WORK=$TEST_BASE_DIR/bclone_trunc_write
 +typeset VDEV=$WORK/vdev
++typeset SYNC_PID=
 +
 +function cleanup
 +{
 +	zinject -c all >/dev/null 2>&1
++	[[ -n $SYNC_PID ]] && wait $SYNC_PID
 +	datasetexists $TESTPOOL && destroy_pool $TESTPOOL
++	restore_tunable TXG_HISTORY
 +	rm -rf $WORK
 +}
 +
@@ -182,6 +224,12 @@ index 000000000..a3568aed5
 +function txg_state
 +{
 +	awk -v t=$1 '$1 == t { print $3 }' $TXGS
++}
++
++# Print the open txg.
++function open_txg
++{
++	awk '$3 == "O" { t = $1 } END { print t }' $TXGS
 +}
 +
 +# Wait until txg $1 is syncing; fail if it got past that or timed out.
@@ -207,17 +255,22 @@ index 000000000..a3568aed5
 +	    2>&1 >/dev/null
 +}
 +
-+# Delay the vdev's I/O, start syncing the open txg in the background
-+# (setting SYNC_PID) and wait until it is syncing: 1 s per I/O, 4 at a
-+# time, keeps it syncing for several seconds.
-+function start_slow_sync
++# Delay the vdev's I/O, sync the open txg TXG in the background (setting
++# SYNC_PID) and wait until it is syncing: 1 s per I/O, 4 at a time,
++# keeps it syncing for several seconds.
++function start_slow_sync # TXG
 +{
-+	typeset txg=$(awk '$3 == "O" { t = $1 } END { print t }' $TXGS)
-+
 +	log_must zinject -d $VDEV -D 1000:4 $TESTPOOL
 +	zpool sync $TESTPOOL &
 +	SYNC_PID=$!
-+	log_must wait_syncing $txg
++	log_must wait_syncing $1
++}
++
++function stop_slow_sync
++{
++	log_must zinject -c all
++	log_must wait $SYNC_PID
++	SYNC_PID=
 +}
 +
 +# Print the content FILE must have after VARIANT: built from $WORK/old
@@ -241,20 +294,29 @@ index 000000000..a3568aed5
 +	esac
 +}
 +
++# Run VARIANT on FILE and check its content. Return 1 if the run did not
++# exercise the sequence (see STRATEGY).
 +function run_variant # VARIANT FILE
 +{
 +	typeset variant=$1 file=$2
++	typeset prev txg
 +
 +	log_note "variant $variant on $file"
 +	log_must cp $WORK/old $file
 +	log_must sync_pool $TESTPOOL
++	prev=$(open_txg)
 +	if [[ $variant == clone_prev ]]; then
 +		log_must clonefile -r /$TESTPOOL/donor $file 0 $BS $BS
 +	else
 +		log_must write_at $WORK/cc $file $BS $WSIZE
 +	fi
-+	start_slow_sync
++	if [[ $(open_txg) != $prev ]]; then
++		log_note "txg $prev closed during the write, repeating"
++		return 1
++	fi
++	start_slow_sync $prev
 +
++	txg=$(open_txg)
 +	[[ $variant != clone_prev ]] && \
 +	    log_must clonefile -r /$TESTPOOL/donor $file 0 $BS $BS
 +	case $variant in
@@ -264,10 +326,10 @@ index 000000000..a3568aed5
 +		log_must truncate -s 0 $file ;;
 +	punch)
 +		log_must fallocate -p -o $BS -l $BS $file
-+		log_must eval "dd if=$file bs=$BS skip=1 count=1 2>/dev/null |
-+		    cmp -s - $WORK/zero"
 +		log_must eval "dd if=$file bs=$BS skip=1 count=1 \
 +		    iflag=direct 2>/dev/null | cmp -s - $WORK/zero"
++		log_must eval "dd if=$file bs=$BS skip=1 count=1 2>/dev/null |
++		    cmp -s - $WORK/zero"
 +		;;
 +	esac
 +	if [[ $variant == fullblock ]]; then
@@ -275,11 +337,17 @@ index 000000000..a3568aed5
 +	else
 +		log_must write_at $WORK/cc $file $BS $WSIZE
 +	fi
-+	log_must zinject -c all
-+	log_must wait $SYNC_PID
++	typeset done_state=$(txg_state $prev) done_txg=$(open_txg)
++	stop_slow_sync
 +
 +	expected $variant > $WORK/expect.$variant
 +	log_must cmp $file $WORK/expect.$variant
++	if [[ $done_state != S || $done_txg != $txg ]]; then
++		log_note "txg $prev $done_state, open txg $txg -> $done_txg" \
++		    "after the write, repeating"
++		return 1
++	fi
++	return 0
 +}
 +
 +log_assert $claim
@@ -287,6 +355,9 @@ index 000000000..a3568aed5
 +
 +log_must rm -rf $WORK
 +log_must mkdir -p $WORK
++# The txgs kstat is empty without txg history.
++log_must save_tunable TXG_HISTORY
++log_must set_tunable32 TXG_HISTORY 100
 +log_must truncate -s $MINVDEVSIZE $VDEV
 +log_must zpool create -o feature@block_cloning=enabled \
 +    -O recordsize=128K -O compression=off $TESTPOOL $VDEV
@@ -302,19 +373,24 @@ index 000000000..a3568aed5
 +log_must sync_pool $TESTPOOL
 +typeset -i used0=$(get_pool_prop bcloneused $TESTPOOL)
 +
++# Two runs per variant that exercise the sequence, at most 6 tries.
 +typeset variants="trunc128k trunc0 punch fullblock clone_prev"
-+for i in 1 2; do
-+	for v in $variants; do
-+		run_variant $v /$TESTPOOL/file.$v.$i
++typeset tries=
++for v in $variants; do
++	typeset -i n=0 try=0
++	while (( n < 2 )); do
++		(( ++try <= 6 )) || log_fail "variant $v: only $n of $try" \
++		    "runs exercised the sequence"
++		run_variant $v /$TESTPOOL/file.$v.$try && (( ++n ))
 +	done
++	tries="$tries $v:$try"
 +done
 +
 +log_must zpool export $TESTPOOL
 +log_must zpool import -d $WORK $TESTPOOL
-+for i in 1 2; do
-+	for v in $variants; do
-+		log_must cmp /$TESTPOOL/file.$v.$i $WORK/expect.$v
-+	done
++for f in /$TESTPOOL/file.*; do
++	v=${f#/$TESTPOOL/file.}
++	log_must cmp $f $WORK/expect.${v%.*}
 +done
 +
 +log_must rm -f /$TESTPOOL/file.*
@@ -325,6 +401,7 @@ index 000000000..a3568aed5
 +log_must zpool scrub -w $TESTPOOL
 +log_must check_pool_status $TESTPOOL "errors" "No known data errors"
 +
++log_note "runs for 2 that exercised the sequence:$tries"
 +log_pass $claim
 -- 
 2.54.0

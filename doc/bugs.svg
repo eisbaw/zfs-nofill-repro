@@ -100,7 +100,7 @@
   <path d="M820,320 L820,352" class="line" stroke="#cf222e" marker-end="url(#arr-red)"/>
   <g>
     <rect x="25" y="355" width="445" height="62" rx="6" class="bad"/>
-    <text x="37" y="377" class="b">File still extends past B (e.g. truncate to 128K)</text>
+    <text x="37" y="377" class="b">Dnode still covers B (e.g. truncate to 128K)</text>
     <text x="37" y="396">The write's pre-read gets the EIO:</text>
     <text x="37" y="411" class="mono">write(): Input/output error</text>
 
@@ -112,8 +112,8 @@
 
   <!-- fix 1 -->
   <rect x="25" y="432" width="900" height="66" rx="6" class="good"/>
-  <text x="37" y="455" class="b grn">Fix (patch 1, 6 lines of code in dbuf_free_range):</text>
-  <text x="37" y="474">when a truncate frees a NOFILL buffer, set it to UNCACHED. Its next read sees the pending free and returns zeros,</text>
+  <text x="37" y="455" class="b grn">Fix (patch 1, a few lines in dbuf_free_range):</text>
+  <text x="37" y="474">when a truncate drops the clone record of a NOFILL buffer, set it to UNCACHED. Its next read sees the free: zeros,</text>
   <text x="37" y="491">so the write proceeds normally. Upstream already leaves a freed CACHED buffer in exactly this state.</text>
 
   <!-- ================= Bug 2 ================= -->
@@ -169,7 +169,7 @@
   <text x="37" y="845" class="sm">or a silently corrupted list without list hardening</text>
 
   <rect x="485" y="785" width="440" height="72" rx="6" class="good"/>
-  <text x="497" y="807" class="b grn">Fix (patch 2, ~4 lines in dmu_buf_will_dirty):</text>
-  <text x="497" y="826">after the read, drop the txg's record only if it</text>
-  <text x="497" y="845">is still the clone's; otherwise keep it and reuse it.</text>
+  <text x="497" y="807" class="b grn">Fix (PR #19813, patches 2-3, dbuf_redirty):</text>
+  <text x="497" y="826">after the read, turn the clone's record into a</text>
+  <text x="497" y="845">regular one in place, under the buffer's lock.</text>
 </svg>

@@ -1,7 +1,7 @@
-From 488ad05f8b404322ab2996a2bac024958e5ca7c9 Mon Sep 17 00:00:00 2001
+From de6dd1b7de92d109c387a11ddf2f66a3ee4d3dd4 Mon Sep 17 00:00:00 2001
 From: Will Rouesnel <wrouesnel@wrouesnel.com>
 Date: Sat, 7 Nov 2026 18:09:49 +1100
-Subject: [PATCH 1/4] ZTS: concurrent writes into blocks cloned in the same txg
+Subject: [PATCH 2/3] ZTS: concurrent writes into blocks cloned in the same txg
 
 32 writers each overwrite their own 4K of every 128K block of a file
 cloned in the same txg, with the source uncached and reads delayed so
@@ -35,13 +35,13 @@ index b52b9ff59..d34a3c504 100644
  
  [tests/functional/bootfs]
 diff --git a/tests/zfs-tests/tests/Makefile.am b/tests/zfs-tests/tests/Makefile.am
-index 99b07b157..65bcd4536 100644
+index 0a40620ca..a621f2f7a 100644
 --- a/tests/zfs-tests/tests/Makefile.am
 +++ b/tests/zfs-tests/tests/Makefile.am
-@@ -600,6 +600,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
- 	functional/block_cloning/block_cloning_large_offset.ksh \
+@@ -601,6 +601,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
  	functional/block_cloning/block_cloning_after_device_removal.ksh \
  	functional/block_cloning/block_cloning_after_trunc.ksh \
+ 	functional/block_cloning/block_cloning_clone_trunc_write.ksh \
 +	functional/block_cloning/block_cloning_concurrent_write.ksh \
  	functional/block_cloning/block_cloning_sparse_past_eof.ksh \
  	functional/block_cloning/block_cloning_resilver_free.ksh \

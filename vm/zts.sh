@@ -5,7 +5,8 @@
 # current user (root) without sudo.
 #
 # Usage: bash zts.sh [TEST...]   (names under tests/functional/block_cloning;
-#                                 default: the two tests of this repo)
+#                                 default: block_cloning_clone_trunc_write and
+#                                 PR 19813's block_cloning_concurrent_write)
 #        bash zts.sh tags TAG... (the tests of the official runfiles,
 #                                 common.run and linux.run, with these tags)
 # Prints "nofill-zts: PASS|FAIL" and exits 0 or 1; with tags, FAIL if any
@@ -14,7 +15,7 @@ set -u
 
 zfs_share=$NOFILL_ZFS_SHARE
 tests=("$@")
-[ ${#tests[@]} -gt 0 ] || tests=(block_cloning_clone_trunc_write block_cloning_clone_concurrent_write)
+[ ${#tests[@]} -gt 0 ] || tests=(block_cloning_clone_trunc_write block_cloning_concurrent_write)
 
 export STF_SUITE=$zfs_share/zfs-tests
 export STF_TOOLS=$zfs_share/test-runner
@@ -101,7 +102,7 @@ done
 # log (test-runner keeps each test's stdout in <outputdir>/.../stdout).
 find "$FILEDIR/test_results" -type f -name stdout | sort | while read -r f; do
     echo "--- $f"
-    grep -v SUCCESS "$f" | tail -n 60
+    grep -v SUCCESS "$f" | tail -n 400
 done
 if [ "$failed" = 0 ]; then
     echo "nofill-zts: PASS (${tests[*]})"
