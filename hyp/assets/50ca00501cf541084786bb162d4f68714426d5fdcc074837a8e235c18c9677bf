@@ -1,0 +1,111 @@
+## Files Reviewed
+- `module/zfs/dbuf.c` (lines 1108–1222, 1460–1530, 1720–2149, 2280–2869, 2900–3134, 4905–5079)
+- `module/zfs/dmu.c` (lines 1193–1378, 2960–3079)
+- `module/zfs/dmu_tx.c` (lines 180–479, assignment/hold logic around 1120–1185)
+- `module/zfs/dmu_direct.c` (lines 35–223, 270–361)
+- `module/zfs/dnode.c` (lines 2210–2434, pending-free checks around 2463–2498)
+- `module/zfs/zfs_vnops.c` (write, ZIL and clone range-lock call sites)
+- Linux and FreeBSD `zfs_znode_os.c` and `zfs_vnops_os.c` (free/truncate and mmap range-lock call sites)
+- `include/sys/dbuf.h` (lines 180–299)
+- Both new block-cloning tests, `tests/runfiles/linux.run`, and `tests/zfs-tests/tests/Makefile.am`
+- Both commit messages and `/tmp/zfsdev/pr20013.diff`, `/tmp/zfsdev/pr19813.diff`
+
+## Critical (must fix)
+
+### F1: Patch 2 retains the cached-but-clean interval that permits a debug panic
+- Patch: 2
+- Severity: critical (corruption/panic/data loss)
+- Confidence: high
+- Introduced by our change? no — the interval also exists on master; reported because patch 2 remains incomplete for the concurrency bug it claims to fix, and the brief supplies a VM reproduction.
+- Where: `module/zfs/dbuf.c:dmu_buf_will_dirty_flags:2843–2849`; assertion in `dbuf_verify:1212–1218`.
+- Mechanism: In open txg N, a partial writer reads a pending clone into the dbuf, making it `DB_CACHED` with nonzero data. It takes `db_mtx`, removes the clone record with `dbuf_undirty()`, then releases `db_mtx` before calling `dbuf_dirty()`. If there are no older dirty records, `db_dirtycnt` is now zero. When the destination’s underlying BP is a hole, a second writer to a disjoint byte range can hold this same dbuf and execute `DBUF_VERIFY()` during that interval. Its byte-range writer lock does not conflict with the first writer’s lock. The verifier observes nonzero cached data over a hole with no dirty record and panics. The new `dr_brtwrite` check prevents deleting another writer’s ordinary record, but does not close this interval.
+- How to confirm or refute: Run PR 19813’s concurrent-write test on a debug kernel with dbuf verification enabled, as already done in the supplied context. For deterministic confirmation, pause immediately after line 2847 and have another disjoint writer hold the dbuf. PR 19813’s in-place conversion removes this interval.
+
+## Warnings (should fix)
+
+### F2: Test 1 can pass without exercising the required older-record overlap
+- Patch: test-1
+- Severity: medium
+- Confidence: high
+- Introduced by our change? yes
+- Where: `tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh:start_slow_sync:94–104`, `run_variant:134–169`.
+- Mechanism: The test writes or clones the older version, then samples whichever txg is currently open. Nothing establishes that this sampled txg contains that operation: an automatic txg transition can occur between the operation and the sample. Moreover, `wait_syncing()` establishes only that the sampled txg was syncing before the clone/free/write sequence starts. There is no check that the older record still exists when the free occurs. If the relevant older record has finished syncing, removing the current clone need not leave the problematic ordinary record behind; subsequent writes can succeed on an unfixed kernel. The I/O delay increases overlap probability but is not a barrier or an exercise assertion.
+- How to confirm or refute: Trace the dirty record’s txg and its existence at the free, or add an instrumented exercise counter for the target `NOFILL` plus surviving-older-ordinary-record state. At minimum, capture the intended txg before the older operation, verify it remains the operation’s txg, and require overlap through the free. A timing assertion alone should not be described as fully deterministic.
+
+### F3: Test 2 omits the hole-backed destination case and overstates where its read delay acts
+- Patch: test-2
+- Severity: medium
+- Confidence: high
+- Introduced by our change? yes
+- Where: `tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh:86–100`; `module/zfs/dmu_tx.c:dmu_tx_check_ioerr:201–221`, `dmu_tx_count_write:258–266`.
+- Mechanism: Every destination is populated with two random blocks and synced before cloning over block 1. Therefore its underlying target BP is not a hole, excluding F1’s key verifier condition. The test can pass with patch 2 while the known debug panic remains reachable on a newly created or sparse destination.
+
+  Also, these partial writes normally preread the target block in `dmu_tx_hold_write()` before transaction assignment. The injected delay can therefore make both writers wait in that preread, rather than in `dmu_buf_will_dirty()` as the strategy claims. Afterward the latter read can be a cache hit. This still permits the race, but does not guarantee both writers have observed the clone before either undirties it.
+- How to confirm or refute: Add a round that clones into a sparse or newly extended destination whose target BP is a hole, preferably with dbuf verification enabled. Trace the preread and `dmu_buf_will_dirty_flags()` separately to verify the actual scheduling effect. Preserve the current populated-destination case because it remains useful coverage.
+
+## Suggestions (consider)
+
+No additional confirmed code regression warrants a separate finding. The unresolved generic-DMU interleaving below should be treated as a validation boundary, not as a demonstrated ZPL bug.
+
+## Misunderstandings / implicit assumptions
+
+### Patch 1’s “next read sees the pending free” claim is supported for serialized frees
+
+`dnode_free_range()` inserts the pending free under `dn_mtx` before calling `dbuf_free_range()` (`module/zfs/dnode.c:2411–2430`).
+
+After the patch:
+- With an ordinary older head, `DB_UNCACHED` avoids the `DB_NOFILL` error in `dmu_buf_get_bp_from_dbuf()`. `dbuf_is_hole()` consults the pending frees.
+- With an older clone or Direct I/O head, `dbuf_is_hole()` uses `dnode_block_freed_after()` and finds the newer free.
+- Direct reads also call `dbuf_is_hole()` before issuing their read.
+
+Thus making an older-clone case `UNCACHED` does not return the older on-disk contents instead of zeros. The newer free remains decisive.
+
+### The broader transition has not been shown unsafe under ZPL locks
+
+The dangerous hypothetical sequence is:
+
+1. A sets `DB_NOFILL` in `dmu_buf_will_clone_or_dio()` and releases `db_mtx`, before `dbuf_noread()` and `dbuf_dirty()`.
+2. B frees the same block in the same txg. There is no current dirty record to remove; patch 1 changes the dbuf to `DB_UNCACHED`.
+3. A resumes; `dbuf_noread()` now allocates an ARC buffer and enters `DB_FILL`, instead of preserving the no-data state expected by clone/Direct I/O.
+
+`db_mtx` alone does not exclude that sequence, and the new ASSERT does not detect it.
+
+However, I could not establish a legal production caller that permits it:
+- Linux truncate locks the whole file; hole punching locks the freed byte range.
+- FreeBSD uses equivalent exclusive range locking.
+- Clone operations hold an exclusive destination range covering the cloned blocks.
+- A genuinely Direct I/O-written block overlaps a free of that whole block.
+
+A disjoint partial write in the same dbuf does not invalidate this argument: `dbuf_free_range()` handles fully covered blocks, so that free overlaps the write.
+
+The exported generic DMU routines do not themselves acquire ZPL range locks. A deliberately unsynchronized DMU harness could produce the sequence, but whether such overlap is a supported caller contract remains unverified. PR 20013 avoids changing this preparatory `NOFILL` state regardless.
+
+### The new ASSERT is reasonable for ordinary assigned transactions
+
+`dbuf_undirty()` removes the record equal to the free’s txg while holding `db_mtx`. `dn_tx_holds` and `dn_assigned_txg` prevent a newer assigned transaction from modifying the same dnode while the older transaction remains active (`module/zfs/dmu_tx.c:1124–1135`). Consequently, a surviving head should be older than the free’s txg.
+
+I found no legal ordinary-ZPL sequence that fires the new ASSERT. This is not a proof for every private/special-object transaction API.
+
+### “A Direct I/O write leaves the dbuf NOFILL” needs qualification
+
+Direct I/O initially uses `DB_NOFILL`, but `dmu_write_direct_done()` changes it to `DB_UNCACHED` (`module/zfs/dmu_direct.c:89–99`). A completed Direct I/O write therefore does not independently leave the state described in patch 1’s opening explanation.
+
+An older Direct I/O record can still survive beneath a newer clone, and the patch handles that case. Concurrent freeing during Direct I/O’s preparatory interval is a separate locking question, not an ordinary completed-write scenario.
+
+### Older-record syncing remains valid after patch 1
+
+`dbuf_sync_leaf()` explicitly permits `DB_UNCACHED` with null current `db_data` (`module/zfs/dbuf.c:4921–4924`). It writes from the dirty record’s own data/override, not from an assumed current ARC buffer. Patch 1 does not discard the older record’s buffer or BRT reference.
+
+The transition is restricted to level-0 dbufs by the traversal. It does not newly transition indirect blocks. Neither patch changes Linux/FreeBSD-specific code, and both tests are correctly registered as Linux-only.
+
+## Patch 1 verdict / Patch 2 verdict
+
+**Patch 1:** The targeted fix is sound for the serialized ZPL paths examined; I found no demonstrated introduced corruption, leak, or legal ASSERT failure. It is broader than PR 20013: it also changes surviving older-clone cases and preparatory `NOFILL` states. The former difference is harmless under the pending-free logic; the latter lacks a demonstrated legal ZPL interleaving but remains a generic-DMU validation boundary. Fix the test’s false-PASS exposure before claiming deterministic regression coverage.
+
+**Patch 2:** Not safe to upstream as a complete fix. The guarded undirty addresses the ordinary-record deletion/ABA sequence in its commit message, but retains the known cached-but-clean panic window. PR 19813’s in-place conversion is materially stronger: it preserves record identity and dirty status while removing the pending BRT clone and charging ordinary dirty data under `db_mtx`.
+
+**Interaction:** Patch 1 does not close patch 2’s window. After patch 1 repairs a freed block, a subsequent clone into that hole can still encounter F1 during partial-write conversion.
+
+## Summary
+
+Patch 1 has no confirmed kernel regression in the paths reviewed, but its regression test does not prove the advertised overlap. Patch 2 remains incomplete and should be replaced or extended to eliminate the undirty/redirty gap; no builds or runtime tests were run during this read-only review.

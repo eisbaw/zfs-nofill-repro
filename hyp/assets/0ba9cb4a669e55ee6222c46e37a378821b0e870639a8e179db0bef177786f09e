@@ -1,0 +1,106 @@
+# Review brief: two OpenZFS patches (block cloning / dbuf state)
+
+You are one of several independent reviewers (different models). Work alone;
+form your own view from the code. READ-ONLY: do not modify any file, do not
+run builds, do not run git commands that change state (checkout, commit,
+stash, reset). `git show`, `git diff`, `git log`, `git grep`, reading files: fine.
+
+## What to review
+
+OpenZFS checkout: `/home/mpedersen/topics/zfs`, branch `clone-nofill-fix`
+(already checked out), two commits on top of `origin/master`:
+
+    git -C /home/mpedersen/topics/zfs log --stat origin/master..clone-nofill-fix
+    git -C /home/mpedersen/topics/zfs show origin/master..clone-nofill-fix
+
+1. `Free of a cloned block must not leave the dbuf NOFILL` — `dbuf_free_range()`
+   turns a `DB_NOFILL` dbuf into `DB_UNCACHED` (plus a new ASSERT), and the ZTS
+   test `block_cloning_clone_trunc_write.ksh`.
+2. `dmu_buf_will_dirty: undirty only the clone's record` —
+   `dmu_buf_will_dirty_flags()` only undirties if this txg's record is still a
+   clone (`dr_brtwrite`), and the ZTS test `block_cloning_clone_concurrent_write.ksh`.
+
+Read the commit messages: they state the bug mechanism and the claims the fix
+relies on. The main file is `module/zfs/dbuf.c`; follow callers and callees as
+far as you need (`dmu.c`, `dbuf.c`, `dnode.c`, `dmu_tx.c`, `brt.c`,
+`zfs_vnops.c`, `dmu_direct.c`, `include/sys/dbuf.h`, FreeBSD and Linux os/ code).
+
+## Scope: bugs CAUSED by our changes
+
+We want to submit these upstream with high confidence. Look for:
+
+- Bugs our changes introduce or make reachable: wrong state transitions,
+  broken invariants, races (db_mtx, dn_struct_rwlock, range locks, txg
+  open/quiescing/syncing overlap), use-after-free, leaks of ARC buffers, BRT
+  entries, dirty-data accounting, refcounts, wrong data returned by reads,
+  data loss or on-disk corruption after sync, debug ASSERT/VERIFY that can fire
+  in a legal state (including our new ASSERT), FreeBSD vs Linux differences.
+- Subtle misunderstandings: places where the patch or commit message assumes
+  something about the code that is not true, or true only implicitly / by
+  accident (e.g. "the next read finds the pending free in dbuf_read_hole()",
+  "that state already exists via dbuf_fix_old_data()", "dn_maxblkid is 0 after
+  truncate to 0", what DB_NOFILL means for Direct I/O vs clones, which callers
+  reach dbuf_free_range() and under which locks, spill blocks, level > 0,
+  dnode free of the whole object, dbuf_undirty() destroying the dbuf,
+  dbuf_sync_leaf() of an older record when the dbuf is UNCACHED, encryption,
+  dedup, embedded BPs, holes, mmap pages, the ZIL (zfs_get_data / dmu_sync),
+  Direct I/O writes, dbuf_assign_arcbuf / dmu_buf_will_fill paths).
+- Implicit behaviour changes: anything that behaves differently after the
+  patch in cases the commit messages do not mention (other dbuf states, other
+  callers, other txg relationships), even if it looks harmless; say whether it
+  is harmless and why.
+- Test quality: can either ZTS test pass while the bug is present (false PASS),
+  fail on a correct kernel (flaky, timing, environment), leak state into later
+  tests, or depend on Linux-only behaviour without being Linux-only?
+
+Out of scope: bugs that exist on master independently of our changes, unless
+our change makes them reachable, more likely, or worse. Style nits only if
+`make checkstyle` would not catch them and a maintainer would.
+
+## Known context (do not just repeat it; you may confirm, refute or extend it)
+
+- Open upstream PRs fix the same bugs differently; diffs are in
+  `/tmp/zfsdev/pr20013.diff` (bug 1: undirty-then-UNCACHED only when this
+  txg's clone was dropped and the new head is not a clone) and
+  `/tmp/zfsdev/pr19813.diff` (bug 2: `dbuf_redirty()` converts the clone record
+  in place under db_mtx). Form your own view first, then compare: where do they
+  differ in behaviour from ours, and which differences matter?
+- Already observed in a VM test: with patch 2, PR 19813's test
+  `block_cloning_concurrent_write` panics a debug build with
+  `VERIFY0(buf[i])` in `dbuf_verify()` (from `dbuf_hold_impl()` in
+  `dmu_write_uio_dnode()`): between our undirty and the `dbuf_dirty()` the dbuf
+  is CACHED over a hole and not dirty. Treat patch 2 as known-incomplete; still
+  report anything else wrong with it, and whether patch 1 and patch 2 interact.
+- PR 20013 claims (citing merged PR #16052) that a dbuf made NOFILL by
+  `dmu_buf_will_clone_or_dio()` but not yet dirtied must not be made UNCACHED.
+  Patch 1 makes every NOFILL dbuf in the freed range UNCACHED. Is there a real
+  interleaving where this matters (what locks does a free hold against a
+  concurrent clone / Direct I/O write of the same block)? Give the sequence or
+  explain why it cannot happen.
+
+## Output (be concrete; no generic advice)
+
+For each finding:
+
+    ### F<n>: <one-line title>
+    - Patch: 1 | 2 | both | test-1 | test-2
+    - Severity: critical (corruption/panic/data loss) | high | medium | low
+    - Confidence: high | medium | low  (how sure you are it is real)
+    - Introduced by our change? yes | made reachable/worse | no (then why report)
+    - Where: file:function:line (on branch clone-nofill-fix)
+    - Mechanism: the exact sequence / interleaving / state that triggers it,
+      with the locks held and txg relationships. If you could not complete the
+      argument, say which step you could not verify.
+    - How to confirm or refute: a test, an ASSERT, a code read.
+
+Then:
+
+    ## Misunderstandings / implicit assumptions
+    (claims in code comments or commit messages that are wrong, unproven,
+    or true only by accident; cite the claim and the code)
+
+    ## Patch 1 verdict / Patch 2 verdict
+    (correct? complete? safe to upstream as-is? vs. PR 20013 / PR 19813)
+
+Prefer a few well-argued findings over many speculative ones, but do list
+speculative ones as low confidence rather than dropping them.

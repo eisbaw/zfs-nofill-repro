@@ -1,0 +1,150 @@
+### F1: `dmu_buf_will_dirty_flags()` leaves `db` `DB_CACHED` with non-zero data and `db_dirtycnt == 0` over a hole between `dbuf_undirty()` and `dbuf_dirty()`, panicking `dbuf_verify()`
+- Patch: 2
+- Severity: critical (panic on debug builds with `ZFS_DEBUG_DBUF_VERIFY`; transient broken dbuf invariant)
+- Confidence: high
+- Introduced by our change? made reachable/worse (Patch 2 keeps the `dbuf_undirty()` -> `mutex_exit(&db->db_mtx)` -> `dbuf_dirty()` sequence instead of converting the clone record in place)
+- Where: `module/zfs/dbuf.c:dmu_buf_will_dirty_flags:2843-2849`, `module/zfs/dbuf.c:dbuf_verify:774-792`
+- Mechanism:
+  1. Block B of a file is initially a hole on disk (`db->db_blkptr == NULL` or `BP_IS_HOLE(db->db_blkptr)`) with no older syncing dirty record (`db->db_dirtycnt == 1` after step 2).
+  2. In `txg N`, a non-zero block is cloned into block B (`dmu_brt_clone()`). `db->db_state` is `DB_NOFILL`, `db->db_dirtycnt == 1`, and the head dirty record `dr` has `dr_brtwrite == B_TRUE`.
+  3. Writer A (writing a partial range of block B in `txg N`) enters `dmu_buf_will_dirty_flags()`, sees `dr->dt.dl.dr_brtwrite`, sets `undirty = B_TRUE`, and calls `dbuf_read()`, which populates `db->db_buf` / `db->db.db_data` with the non-zero cloned data and sets `db->db_state = DB_CACHED`.
+  4. Writer A acquires `db->db_mtx`, sees `dr != NULL && dr->dt.dl.dr_brtwrite`, calls `dbuf_undirty(db, tx)` (which removes the clone's dirty record and decrements `db->db_dirtycnt` to `0`), and drops `db->db_mtx` at line 2847 before calling `dbuf_dirty(db, tx)` at line 2849.
+  5. In that window (where `db->db_mtx` is not held, `db->db_state == DB_CACHED`, `db->db.db_data` contains non-zero cloned bytes, `db->db_blkptr == NULL || BP_IS_HOLE(db->db_blkptr)`, and `db->db_dirtycnt == 0`), another thread (e.g. Writer C writing a disjoint sub-block range of block B in `dmu_write_uio_dnode()` -> `dmu_buf_hold_array_by_dnode()` -> `dbuf_hold_impl()`, or releasing a hold in `dbuf_rele_and_unlock()`) acquires `db->db_mtx` and calls `DBUF_VERIFY(db)`.
+  6. `dbuf_verify()` (lines 774-792) sees `(db->db_blkptr == NULL || BP_IS_HOLE(db->db_blkptr))`, `db->db.db_data != NULL`, `db->db_state != DB_FILL`, and `db->db_dirtycnt == 0`, loops over `uint64_t *buf = db->db.db_data`, and panics on `ASSERT0(buf[i])`.
+  7. In the same window, `dmu_buf_is_dirty()` falsely returns `B_FALSE`, and `db->db_buf` is still a cached (non-`arc_released`) ARC buffer sharing its header with the clone source block.
+- How to confirm or refute: Run PR 19813's `block_cloning_concurrent_write.ksh` on a debug build (where `zfs_flags & ZFS_DEBUG_DBUF_VERIFY` is enabled), or clone a non-zero block into an empty file and run >=3 concurrent partial writers into disjoint sub-block ranges of that block.
+
+---
+
+### F2: Writer entering `dmu_buf_will_dirty_flags()` while `db->db_state == DB_READ` leaves `undirty = B_FALSE` and can run `dbuf_redirty()` -> `dbuf_unoverride()` on the clone record
+- Patch: 2
+- Severity: critical (calls `zio_free()` on the cloned BP instead of `brt_pending_remove()`, leaves `dr->dr_accounted == 0`, and panics `dbuf_new_size()`)
+- Confidence: high
+- Introduced by our change? made reachable/worse (exists on master, but Patch 2 makes it worse: once `dbuf_unoverride()` clears `dr_brtwrite`, the first writer with `undirty = B_TRUE` now also skips `dbuf_undirty()`)
+- Where: `module/zfs/dbuf.c:dmu_buf_will_dirty_flags:2790-2848`, `module/zfs/dbuf.c:dbuf_redirty:2281-2306`, `module/zfs/dbuf.c:dbuf_unoverride:1971-2020`
+- Mechanism:
+  1. Block B is cloned in `txg N` (`db->db_state = DB_NOFILL`, `dr` for `txg N` has `dr_brtwrite == B_TRUE`, `dr_override_state == DR_OVERRIDDEN`, `dr_data == NULL`, `dr_accounted == 0`, and `brt_pending_add()` added `bp` to `bv_pending_tree[N & TXG_MASK]`).
+  2. Thread A initiates a read of `db` (either in `dmu_buf_will_dirty_flags()` -> `dbuf_read()`, or in `zfs_write()` -> `dmu_tx_hold_write_by_dnode()` -> `dmu_tx_count_write()` -> `dmu_tx_check_ioerr()` -> `dbuf_read()`, or in `zfs_read()`). `dbuf_read_impl()` sets `db->db_state = DB_READ` and drops `db->db_mtx` while `arc_read()` is in flight.
+  3. While `db->db_state == DB_READ`, Thread B (a writer to a disjoint range of block B in `txg N` that did not pre-read block B in `dmu_tx_count_write()` — e.g., an interior full block of a multi-block write where `dmu_buf_will_fill_flags(canfail=B_TRUE)` delegates to `dmu_buf_will_dirty_flags()`, a full-block write, `zfs_rewrite()`, or a writer whose `dmu_tx_check_ioerr()` ran before a partial-tail clone) enters `dmu_buf_will_dirty_flags()`.
+  4. At line 2790, `if (db->db_state == DB_CACHED || db->db_state == DB_NOFILL)` is **false** because `db->db_state == DB_READ`. Thread B therefore skips the check and leaves `undirty = B_FALSE`.
+  5. Thread B calls `dbuf_read()`, which waits in `cv_wait(&db->db_changed, &db->db_mtx)` until `dbuf_read_done()` sets `db->db_state = DB_CACHED` and broadcasts `db->db_changed`.
+  6. When `dbuf_read_done()` finishes:
+     - If Thread A was in `dmu_tx_check_ioerr()` or `zfs_read()`, no thread has `undirty == B_TRUE`.
+     - Even if Thread A was in `dmu_buf_will_dirty_flags()` with `undirty == B_TRUE`, if Thread B runs `dbuf_dirty()` before Thread A acquires `db->db_mtx` in `if (undirty)`, Thread B skips `if (undirty)` (since Thread B has `undirty == B_FALSE`) and calls `dbuf_dirty(db, tx)`.
+  7. In `dbuf_dirty(db, tx)`, Thread B finds the clone's `dr` (`dr->dr_txg == tx->tx_txg`) and calls `dbuf_redirty(dr)` -> `dbuf_unoverride(dr)` on the clone record:
+     - `dbuf_unoverride(dr)` executes `if (!BP_IS_HOLE(bp) && !dr->dt.dl.dr_nopwrite) zio_free(db->db_objset->os_spa, txg, bp);` instead of `brt_pending_remove()`! The pending clone entry remains in `bv_pending_tree`, inflating `spa_brt_unborn` during `spa_sync()` without a matching `brt_clone_born()`, creating BRT MOS objects even if no clone survives, and calling `arc_freed()` on the donor's block during `zio_free_sync()`.
+     - `dbuf_unoverride(dr)` sets `dr->dt.dl.dr_data = db->db_buf` and `arc_release(dr->dt.dl.dr_data, db)`, but **never updates `dr->dr_accounted` (which remains `0`) and never calls `dmu_objset_willuse_space()`**. Dirty space accounting is bypassed for the block, and if `dbuf_new_size()` is later called on `db`, it panics at `ASSERT3U(dr->dr_accounted, ==, osize)` (`dbuf.c:2248`).
+     - `dbuf_unoverride(dr)` sets `dr->dt.dl.dr_brtwrite = B_FALSE`. With Patch 2, when Thread A subsequently reaches `if (dr != NULL && dr->dt.dl.dr_brtwrite)`, it sees `dr_brtwrite == B_FALSE` and also skips `dbuf_undirty(db, tx)`.
+- How to confirm or refute: Add `ASSERT(!dr->dt.dl.dr_brtwrite);` at the top of `dbuf_unoverride()`, or trigger a read on a cloned `DB_NOFILL` block (`db_state = DB_READ` with `zinject` read delay) while a concurrent writer enters `dmu_buf_will_dirty_flags()` without `dmu_tx_check_ioerr()` (e.g. a 128K full-block write to the cloned block, which goes through `dmu_buf_will_fill_flags(canfail=B_TRUE)` -> `dmu_buf_will_dirty_flags()`).
+
+---
+
+### F3: In `dbuf_dirty()`, Writer B can return through `dbuf_redirty(dr_A)` while Writer A is still dirtying the parent indirect block, before `dr_A` is linked into `dr_children` or `dn_dirty_records`
+- Patch: 2
+- Severity: high (use-after-free or `list_add double add` / `list_remove` panic if a subsequent operation undirties `db` before Writer A finishes `dbuf_dirty()`)
+- Confidence: medium
+- Introduced by our change? made reachable/worse (because Patch 2 still undirties the clone record and allocates a new `dr` via the slow path of `dbuf_dirty()`, whereas the clone's original `dr` was already linked to its parent under a full-block range lock)
+- Where: `module/zfs/dbuf.c:dbuf_dirty:2441-2639`, `module/zfs/dbuf.c:dmu_buf_will_dirty_flags:2843-2849`
+- Mechanism:
+  1. Block B is cloned in `txg N`. Writer A and Writer B concurrently write disjoint sub-block ranges `[0, 8K)` and `[64K, 72K)` of block B in `txg N`.
+  2. Writer A finishes `dbuf_read()`, calls `dbuf_undirty(db, tx)` (freeing the clone's `dr`), and calls `dbuf_dirty(db, tx)`.
+  3. Inside `dbuf_dirty(db, tx)`, Writer A allocates `dr_A`, inserts `dr_A` at the head of `db->db_dirty_records` (line 2521, with `dr_A->dt.dl.dr_brtwrite == B_FALSE` and `dr_A->dr_parent == NULL`), and drops `db->db_mtx` at line 2547 to call `dnode_new_blkid()` and `di = dbuf_dirty(parent, tx)`.
+  4. While Writer A is blocked in `dnode_new_blkid()` (waiting on `dn_struct_rwlock`) or `dbuf_dirty(parent, tx)` (before linking `dr_A` into `di->dt.di.dr_children` at line 2620 or `dn->dn_dirty_records[txgoff]` at line 2633), Writer B reaches `if (undirty)` in `dmu_buf_will_dirty_flags()`.
+  5. With Patch 2, Writer B sees `dr_A->dt.dl.dr_brtwrite == B_FALSE`, does not undirty `dr_A`, and calls `dbuf_dirty(db, tx)`.
+  6. In `dbuf_dirty(db, tx)`, Writer B finds `dr_A` (`dr_next->dr_txg == tx->tx_txg`), calls `dbuf_redirty(dr_A)`, drops `db->db_mtx`, and **returns `dr_A` immediately** (line 2447) — while `dr_A` is still not linked into `di->dt.di.dr_children` or `dn->dn_dirty_records[txgoff]` and `dnode_setdirty(dn, tx)` has not been called yet!
+  7. If Writer A's write is no longer holding the range lock (Wait: Writer A still holds its sub-block range lock on `[0, 8K)` while inside `dbuf_dirty()`, which prevents a full-file truncate or ZPL clone on block B until Writer A exits `zfs_write()`), what if another sub-block operation or an operation that does not take `z_rangelock` (or if Writer A was in `zfs_rewrite()` / `dmu_buf_will_rewrite()` or a partial-tail `zfs_clone_range()` where `outlr` only locked `[128K, 136K)` while Writer A wrote `[144K, 152K)`) calls `dbuf_undirty(db, tx)` while Writer A is still in `dbuf_dirty(parent, tx)`?
+     - Look at `zfs_clone_range()` (`module/zfs/zfs_vnops.c:2195`): when cloning a partial tail block of length `len < inblksz` into an existing multi-block file (`outlr->lr_length != UINT64_MAX`), `outlr` only locks `[outoff, outoff + len)` instead of rounding up to `inblksz`! Thus `dmu_brt_clone()` -> `dmu_buf_will_clone_or_dio()` -> `dbuf_undirty(db, tx)` on `[128K, 136K)` can run concurrently with Writer A in `dbuf_dirty()` on `[144K, 152K)`, freeing `dr_A` and reallocating the same `dr` address in `dmu_buf_will_clone_or_dio()` -> `dbuf_dirty()`, causing Writer A to double-add `dr` into `di->dt.di.dr_children` (or if `dn_nlevels == 1`, `dbuf_undirty()` calls `list_remove` on an unlinked `dr_dirty_node` and Writer A inserts a freed `dr` at line 2633 because the `else` branch at line 2627 does not recheck `list_head(&db->db_dirty_records) == dr`).
+- How to confirm or refute: Inspect `dbuf_dirty()` lines 2441-2639 and `zfs_clone_range()` line 2195 (`outlr` length when `len % inblksz != 0` and `outlr->lr_length != UINT64_MAX`).
+
+---
+
+### F4: `block_cloning_clone_trunc_write.ksh` `punch` variant runs buffered read before `iflag=direct` read, so `iflag=direct` read never sees `DB_UNCACHED`
+- Patch: test-1
+- Severity: medium (test misses the `DB_UNCACHED` Direct I/O read path it intends to test)
+- Confidence: high
+- Introduced by our change? yes
+- Where: `tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh:144-150`
+- Mechanism:
+  1. In `run_variant punch`:
+     ```ksh
+     log_must fallocate -p -o $BS -l $BS $file
+     log_must eval "dd if=$file bs=$BS skip=1 count=1 2>/dev/null |
+         cmp -s - $WORK/zero"
+     log_must eval "dd if=$file bs=$BS skip=1 count=1 \
+         iflag=direct 2>/dev/null | cmp -s - $WORK/zero"
+     ```
+  2. `fallocate -p` calls `dnode_free_range()` -> `dbuf_free_range()`, which undirties `txg N`'s clone record and (with Patch 1) sets `db->db_state = DB_UNCACHED` while `txg N-1`'s syncing dirty record keeps `db` alive.
+  3. The first `dd` is a **buffered** read (`dmu_read_uio_dnode()` -> `dbuf_read()` -> `dbuf_read_impl()` -> `dbuf_read_hole()`). `dbuf_read_hole()` allocates a zeroed ARC buffer and sets `db->db_state = DB_CACHED`. When `dmu_buf_rele_array()` releases the read hold, `db->db_holds` is still `1` (held by `txg N-1`'s dirty record), so `db` stays in `DB_CACHED` state with the zeroed ARC buffer attached.
+  4. When the second `dd` with `iflag=direct` runs (`dmu_read_abd()` in `module/zfs/dmu_direct.c:295`), `db->db_state` is already `DB_CACHED`, so `dmu_read_abd()` just copies from `db->db.db_data` (`if (db->db_state == DB_CACHED)`) rather than testing the `DB_UNCACHED` hole path in `dmu_read_abd()`.
+  5. Likewise, the subsequent `write_at $WORK/cc $file $BS $WSIZE` in the `punch` variant finds `db->db_state == DB_CACHED` instead of `DB_UNCACHED`.
+- How to confirm or refute: Put the `iflag=direct` `dd` before the buffered `dd` in the `punch` case: `dmu_read_abd()` does not populate `db->db_buf` or change `db->db_state` from `DB_UNCACHED`, so `iflag=direct` will test `dmu_read_abd()` on `DB_UNCACHED` and the buffered `dd` after it will still test `dbuf_read_hole()` on `DB_UNCACHED`.
+
+---
+
+### F5: `block_cloning_clone_trunc_write.ksh` does not verify `txg N-1` stayed syncing across the `txg N` operations and does not wait for `$SYNC_PID` in `cleanup`
+- Patch: test-1
+- Severity: low
+- Confidence: high
+- Introduced by our change? yes
+- Where: `tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh:55-60, 125-164`
+- Mechanism:
+  1. `start_slow_sync` waits until `txg N-1` enters state `S`, then `run_variant` runs `clonefile`, `truncate`/`fallocate`, and `write_at`, and finally clears `zinject` and calls `wait $SYNC_PID`.
+  2. Unlike PR 20013's `block_cloning_free_while_syncing.ksh` (which checks `kill -0 $sync_pid` after the test operations), `run_variant` never checks that `txg N-1` was still in state `S` (or `kill -0 $SYNC_PID`) at the point `truncate`/`fallocate` and `write_at` ran. Particularly in the `clone_prev` variant (where `txg N-1` only syncs a clone and writes no data blocks), if process creation is delayed on a loaded VM and `txg N-1` finishes syncing before `truncate`, `db` is evicted before `dbuf_free_range()` and the test will false-PASS even on an unpatched kernel.
+  3. In `cleanup()`, `zinject -c all` is run and `destroy_pool $TESTPOOL` is called immediately without `[[ -n $SYNC_PID ]] && wait $SYNC_PID`, so if any `log_must` fails while `zpool sync $TESTPOOL` is running in the background, `destroy_pool` races with the background `zpool sync`.
+- How to confirm or refute: Check `txg_state $txg` (or `kill -0 $SYNC_PID`) right before `zinject -c all`, and add `[[ -n $SYNC_PID ]] && wait $SYNC_PID` in `cleanup()`.
+
+---
+
+### F6: `block_cloning_clone_concurrent_write.ksh` only tests 2 writers over an already-allocated block and waits in `dmu_tx_check_ioerr()` rather than `dmu_buf_will_dirty_flags()`
+- Patch: test-2
+- Severity: medium (false PASS with Patch 2 on debug kernels because `db_blkptr` is non-hole and only 2 threads hold `db`)
+- Confidence: high
+- Introduced by our change? yes
+- Where: `tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write.ksh:86-101`
+- Mechanism:
+  1. Each iteration copies `$WORK/old` (2 blocks) to `$f` and syncs the pool before cloning `donor` into block 1 of `$f`. Therefore, `db->db_blkptr` for block 1 is a valid non-hole on-disk blkptr (`!BP_IS_HOLE(db->db_blkptr)`), which completely bypasses the `(db->db_blkptr == NULL || BP_IS_HOLE(db->db_blkptr))` check in `dbuf_verify()`.
+  2. Only 2 concurrent `dd` processes are launched, and both acquire their `db` holds in `dmu_buf_hold_array_by_dnode()` before either calls `dmu_buf_will_dirty_flags()`, so no 3rd writer calls `dbuf_hold_impl()` -> `DBUF_VERIFY(db)` while `db` is undirtied between `dbuf_undirty()` and `dbuf_dirty()`.
+  3. Because `$f` has `dn_maxblkid == 1` and each `dd` writes 8K (`< 128K`), both `dd` threads actually perform the disk read of the cloned block (and wait on the 200ms `zinject` delay) inside `zfs_write()` -> `dmu_tx_hold_write_by_dnode()` -> `dmu_tx_count_write()` -> `dmu_tx_check_ioerr()` -> `dbuf_read()`, **before** `dmu_tx_assign()` and **before** `dmu_buf_will_dirty_flags()`. Even with `primarycache=metadata`, `dmu_tx_check_ioerr()` leaves `db` in `DB_CACHED` state because the clone's dirty record holds a reference on `db->db_holds`. When `dmu_tx_check_ioerr()` finishes, both threads wake up simultaneously and enter `dmu_buf_will_dirty_flags()` with `db->db_state == DB_CACHED`, where `dbuf_read()` is a no-op.
+- How to confirm or refute: Trace `dmu_tx_check_ioerr()` vs `dmu_buf_will_dirty_flags()` during `block_cloning_clone_concurrent_write.ksh`, and compare with PR 19813's `block_cloning_concurrent_write.ksh` (32 threads writing 4K chunks into a newly cloned file where `db->db_blkptr == NULL`).
+
+---
+
+## Misunderstandings / implicit assumptions
+
+1. **Patch 1 commit message on `dn_maxblkid` and `dmu_tx_count_write()`**:
+   - Claim: *"If the file still extends past block B, dmu_tx_count_write() pre-reads the block and the write fails with EIO. After a truncate to 0 dn_maxblkid is 0, the pre-read is skipped, dmu_buf_will_dirty() ignores the EIO, dbuf_dirty() adds a record without data and the write copies into db_data == NULL."*
+   - Code reality (`module/zfs/dmu.c:1315`, `module/zfs/dmu_tx.c:222-252`, `module/zfs/dbuf.c:2489`):
+     - `dmu_free_long_range()` only resets `dn->dn_maxblkid = 0` in open context when `offset == 0 && length == DMU_OBJECT_END` (truncate to 0). A truncate to any non-zero offset (e.g. `truncate -s 128K`, where the file does *not* extend past block B = 1) leaves `dn->dn_maxblkid` unchanged in open context (`dn_maxblkid` is still 1), and for the `start` block of a write `dmu_tx_count_write()` does not even check `start <= dn->dn_maxblkid` when `dn->dn_maxblkid > 0` (`dmu_tx.c:236-243`).
+     - Even after `truncate -s 0` (`dn->dn_maxblkid == 0`), `dmu_tx_count_write()` only skips the pre-read when `off >= dn->dn_datablksz` (i.e. `blkid >= 1`); for block 0 (`off < dn->dn_datablksz`), `dmu_tx_count_write()` still calls `dmu_tx_check_ioerr(NULL, dn, 0, 0)` (which finds the existing `db` in the hash table despite `fail_sparse=TRUE` and fails with `EIO`).
+     - In `usercopy: Kernel memory overwrite attempt detected to null address (offset 0, size 8192)!`, `offset 0` is `bufoff = 0` within block `blkid >= 1`, not file offset 0.
+     - Also, `dbuf_dirty()` only succeeds in adding a record with `dr_data == NULL` (instead of panicking on `ASSERT(data_old != NULL)` or crashing in `arc_release(NULL)`) specifically because `db->db_state` is still `DB_NOFILL`, which causes `dbuf_dirty()` (`dbuf.c:2489`) to skip `if (db->db_state != DB_NOFILL)`.
+
+2. **Patch 1 commit message on `clone_prev` (clone in `txg N-1`, truncate in `txg N`) and `dnode_block_freed_after()`**:
+   - Claim: *"If the head record is an older clone or Direct I/O write (clone in txg N-1, truncate in N), dbuf_read_hole() checks the frees after that record's txg with dnode_block_freed_after() and also finds the free."*
+   - Code reality (`module/zfs/dbuf.c:1475-1495, 2910-2935`):
+     - When `txg N-1` is a clone (`dr_brtwrite == B_TRUE`) and `txg N` frees the block, Patch 1 changes `db->db_state` from `DB_NOFILL` to `DB_UNCACHED`.
+     - Because `db->db_state` is now `DB_UNCACHED` (not `DB_NOFILL`) and `dr_diowrite` is `B_FALSE`, `dmu_buf_get_bp_from_dbuf()` does **not** return `&dr->dt.dl.dr_overridden_by`; it returns `db->db_blkptr` (the pre-`txg N-1` on-disk BP, unless `txg N-1` has already run `dbuf_write_ready()`).
+     - If `db->db_blkptr` is `NULL` or a hole, `dbuf_is_hole()` sees `is_hole = TRUE` immediately without calling `dnode_block_freed_after()`. `dnode_block_freed_after()` is only reached when `db->db_blkptr` is non-hole (or when `dr_diowrite == B_TRUE`, in which case `db->db_state` was already `DB_UNCACHED` from `dmu_write_direct_done()` unless `txg N` also cloned into the block). In both cases `dbuf_is_hole()` returns `B_TRUE`, so the behaviour is completely correct.
+
+3. **Patch 2 commit message and test comment on where the writers wait for the read of the cloned block**:
+   - Claim: *"Two writers of different ranges of a block cloned in the same txg both find the clone's dirty record in dmu_buf_will_dirty() and read the block."* / *"with a zinject delay so that both writers wait in the read of the cloned block."*
+   - Code reality (`module/zfs/dmu_tx.c:195-244`, `module/zfs/dbuf.c:2790-2830`):
+     - For partial writes at `blkid <= dn_maxblkid`, `dmu_tx_hold_write_by_dnode()` -> `dmu_tx_count_write()` -> `dmu_tx_check_ioerr()` reads the cloned block into `db` (`db->db_state = DB_CACHED`) *before* `dmu_tx_assign()` and *before* `dmu_buf_will_dirty_flags()` is called. Both writers in `block_cloning_clone_concurrent_write.ksh` wait for the `zinject` delay in `dmu_tx_check_ioerr()`, then wake up together and enter `dmu_buf_will_dirty_flags()` when `db->db_state` is already `DB_CACHED`.
+
+4. **PR 20013's assumption (citing PR #16052) that `dbuf_free_range()` could see a `DB_NOFILL` dbuf from an in-progress `dmu_buf_will_clone_or_dio()` before `dbuf_dirty()`**:
+   - Why it cannot happen (and why PR 20013's guard would not help even if it could):
+     - Every ZPL free (`zfs_freesp()`) holds `zp->z_rangelock` as `RL_WRITER` on `[0, UINT64_MAX)` (for truncate) or `[off, off + len)` (for hole punch, where `dnode_free_range()` only passes full blocks inside `[off, off + len)` to `dbuf_free_range()`). Every ZPL clone (`zfs_clone_range()`, `zfs_dedupe_range()`) and Direct I/O write (`zfs_write()`) also holds `zp->z_rangelock` as `RL_WRITER` covering the block. Thus `dmu_buf_will_clone_or_dio()` and `dbuf_free_range()` are mutually excluded by `RL_WRITER` on the same block.
+     - PR #16052 was about `dbuf_read_impl()`, which is called by readers that do *not* hold `RL_WRITER`.
+     - Even if an unserialized caller ever ran `dbuf_free_range()` concurrently with `dmu_brt_clone()` or `dmu_write_direct()`, `dbuf_free_range()` already calls `dbuf_undirty(db, tx)` unconditionally, and `dmu_buf_will_clone_or_dio()` -> `dbuf_dirty()` drops `db->db_mtx` to dirty the parent indirect block and returns with `db->db_mtx` unlocked *before* `dmu_brt_clone()` / `dmu_write_direct()` re-enters `db->db_mtx` to set `dr_brtwrite = B_TRUE` or `dr_diowrite = B_TRUE`. A concurrent `dbuf_free_range()` in that window would destroy `dr` via `dbuf_undirty()` and panic `dmu_brt_clone()` / `dmu_write_direct()` regardless of PR 20013's check.
+
+---
+
+## Patch 1 verdict / Patch 2 verdict
+
+- **Patch 1 verdict**:
+  - **Code change (`dbuf_free_range()`)**: **Correct, complete, and superior to PR 20013.** Any `DB_NOFILL` level-0 dbuf in the range being freed by `dbuf_free_range()` has just had its open-context `txg` dirty record (if any) removed by `dbuf_undirty(db, tx)` and is only kept alive by older syncing dirty records (or a concurrent reader hold). Leaving it `DB_NOFILL` is always wrong; transitioning it to `DB_UNCACHED` (with the new `ASSERT` that no dirty record `>= txg` remains) is always right, including for cases PR 20013 misses (clones from `txg N-1` freed in `txg N`, and `DB_NOFILL` dbufs from `dmu_buf_write_embedded()` / `dmu_buf_redact()`).
+  - **Test (`block_cloning_clone_trunc_write.ksh`)**: Needs minor fixes before upstreaming (swap `iflag=direct` and buffered `dd` order in the `punch` variant so `dmu_read_abd()` actually sees `DB_UNCACHED` [F4], and check that `$SYNC_PID` is still syncing before clearing `zinject` + wait for `$SYNC_PID` in `cleanup()` [F5]).
+
+- **Patch 2 verdict**:
+  - **Code change (`dmu_buf_will_dirty_flags()`)**: **Incomplete and not safe to upstream as-is.** Because it still undirties the clone record, drops `db->db_mtx`, and re-dirties `db` via `dbuf_dirty()`, it leaves `db` in an invalid intermediate state (`DB_CACHED` with non-zero data and `db_dirtycnt == 0` over a hole, panicking `dbuf_verify()` [F1]; plus the `db_state == DB_READ` race [F2] and the unlinked-`dr` window in `dbuf_dirty()` [F3]).
+  - **Comparison with PR 19813**: PR 19813's approach of converting the clone's dirty record in-place under `db->db_mtx` in `dbuf_redirty()` (`dbuf_redirty_clone()`) is the right architecture and eliminates F1, F2, and F3. However, PR 19813 has a bug in `dmu_buf_will_dirty_flags()` where adding `|| db->db_state == DB_CACHED` to the early-return check skips `dbuf_read()` after `dmu_tx_check_ioerr()` (which read the block with `DMU_KEEP_CACHING | DMU_IS_PREFETCH`), leaving `db->db_pending_evict = B_TRUE` (`!DBUF_IS_CACHEABLE(db)`) and skipping `arc_untransform()` if `db` was cached raw. The best fix for bug 2 is PR 19813's `dbuf_redirty_clone()` in `dbuf_redirty()`, **without** taking the early return in `dmu_buf_will_dirty_flags()` when `dr->dt.dl.dr_brtwrite` is set (so `dbuf_read()` still runs to promote/untransform the buffer, and `dbuf_dirty()` -> `dbuf_redirty()` -> `dbuf_redirty_clone()` then converts the clone record in place under `db->db_mtx` if `dr->dt.dl.dr_brtwrite` is still set).

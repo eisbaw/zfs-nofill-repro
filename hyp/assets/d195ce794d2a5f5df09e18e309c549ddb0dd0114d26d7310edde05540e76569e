@@ -1,0 +1,111 @@
+I reviewed both commits. I traced callers through `dbuf.c`, `dnode.c`, `dmu.c`, `dmu_tx.c`, `dmu_direct.c`, `zvol.c` and the Linux/FreeBSD `zfs_znode_os.c` range locking, and compared them with the PR 20013 and PR 19813 diffs. I found no blocker in patch 1. Patch 2 fixes the double list link but leaves the window it opens. Nothing was built or run: everything below comes from reading code, and the findings are not runtime-tested.
+
+## Files Reviewed
+- `module/zfs/dbuf.c` (`dbuf_is_hole`/`dbuf_read_hole` 1458-1522, `dbuf_read_impl` 1627-1720, `dbuf_fix_old_data` 1731-1793, `dbuf_read` 1796-1940, `dbuf_noread` 1944-1966, `dbuf_unoverride`, `dbuf_free_range` 2027-2145, `dbuf_redirty`, `dbuf_dirty` 2389-2645, `dbuf_undirty` 2677-2774, `dmu_buf_will_dirty_flags` 2777-2850, `dmu_buf_get_bp_from_dbuf`, `dmu_buf_will_clone_or_dio`, `dmu_buf_will_not_fill`, `dmu_buf_will_fill_flags`, `dmu_buf_write_embedded`, `dmu_buf_redact`, `dbuf_assign_arcbuf`, `dbuf_sync_leaf`, `dbuf_write_done`)
+- `module/zfs/dnode.c` (`dnode_free_range`, `dnode_block_freed[_after]`), `module/zfs/dmu.c` (`dmu_free_long_range`, `dmu_read_l0_bps`, `dmu_brt_clone`, `dmu_sync`), `module/zfs/dmu_tx.c` (`dmu_tx_count_write/free`), `module/zfs/dmu_direct.c`, `module/zfs/zvol.c`, `module/os/linux/zfs/zfs_znode_os.c`
+- Both new ZTS scripts, `/tmp/zfsdev/pr20013.diff`, `/tmp/zfsdev/pr19813.diff`
+
+---
+
+### F1: Patch 1 converts a NOFILL dbuf that is not yet dirtied (the clone/DIO window) to UNCACHED, which would leave it stuck in DB_FILL
+- Patch: 1
+- Severity: critical if reachable (hang, and the `dbuf_sync_leaf` FILL ASSERT fires); in-tree reachability: none found
+- Confidence: high on the mechanism; medium-high that it cannot be reached in-tree
+- Introduced by our change? yes (master leaves NOFILL alone, so this window is harmless there)
+- Where: `dbuf.c:dbuf_free_range:2086-2091`, against `dmu_buf_will_clone_or_dio:3044-3053` and `dmu_buf_will_not_fill:3056-3067`
+- Mechanism: T1 `dmu_buf_will_clone_or_dio()` sets `DB_NOFILL` and calls `mutex_exit(db_mtx)`. T2 `dbuf_free_range()` takes `db_mtx`. `dbuf_undirty()` finds no txg-N record, so the patch sets `DB_UNCACHED`. T1 `dbuf_noread()` then sees UNCACHED, allocates an ARC buf and sets **DB_FILL**. `dbuf_dirty()` makes a record with `dr_data = db_buf`, and `dmu_brt_clone()` marks it `dr_brtwrite`. Nobody ever calls `dmu_buf_fill_done()`:
+  - Readers block forever in the `DB_FILL` loop of `dbuf_read()`.
+  - `dbuf_sync_leaf()` fails `ASSERT(db_data != dr_data)`.
+  - A non-debug build issues the clone override, but the dbuf never leaves FILL.
+
+  PR 20013 avoids this because it only converts when this txg's clone record was actually removed.
+- Why it is not reachable in-tree:
+  - Every ZPL free path holds an `RL_WRITER` range lock covering the freed blocks. `zfs_trunc` locks `[0,∞)` (`zfs_znode_os.c:1650`). `zfs_freesp` locks `[off,len)` or the whole file (1912/1919). FreeBSD does the same (1543/1622/1677).
+  - Clone (`zfs_vnops.c:2193-2204`) and Direct I/O writes (743) take `RL_WRITER` on whole blocks, so they overlap.
+  - `zfs_rmnode` frees without a lock, but the file has no references then.
+  - ZIL replay and receive (`dmu_buf_write_embedded`/`redact`) are single-threaded.
+  - zvol shrink (`zvol_update_volsize`) frees without `zv_rangelock`, but `zvol_clone_range()` has no in-tree caller and zvol never takes the Direct I/O path.
+  - The tx is assigned after the range lock is taken.
+
+  So the free only sees records from earlier lock holders. Commit eeca9a91 (#16052) raised this for `dbuf_read_impl`, whose callers are not all range-locked; it does not carry over to the free path.
+- How to confirm or refute: add `ASSERT(dbuf_find_dirty_eq(db, txg) was non-NULL before undirty || list_head(...) != NULL)` and run the bclone/DIO suites. Or close the window cheaply (S1).
+
+### F2: Patch 2 leaves the undirty→dirty window open; the test cannot see it because the target block is never a hole
+- Patch: 2 / test-2
+- Severity: critical on debug builds (`VERIFY0(buf[i])` in `dbuf_verify`); low on release builds (I found no data effect)
+- Confidence: high
+- Introduced by our change? no. It exists on master, and patch 2 neither creates nor closes it.
+- Where: `dbuf.c:dmu_buf_will_dirty_flags:2843-2849`
+- Mechanism: writer A runs `dbuf_undirty(clone)` and then `mutex_exit`. At that point the dbuf is CACHED with clone data, `db_dirtycnt` is 0 if there is no older record, and `db_blkptr` is a hole if the clone went into a sparse range. Writer B's `dbuf_hold_impl` → `dbuf_verify` then fires.
+  - Test-2 runs `cp $WORK/old $f` and syncs before cloning, so `db_blkptr` for block 1 is never a hole and the `dbuf_verify` condition is never met. The test is blind to this.
+  - I found no release-build effect: A holds the tx and its dbuf hold, so no sync or eviction can happen in the window. One related effect also exists on master: `dmu_sync()` returns ENOENT for an older itx in the window, which is harmless because the clone overwrote that data.
+- How to confirm: add a test-2 variant that clones into a hole (destination file truncated or sparse at block B), or run PR 19813's test. The VM already showed this.
+
+### F3: Commit 1 message and comment: Direct I/O does not leave the dbuf NOFILL
+- Patch: 1 (text only)
+- Severity: low
+- Confidence: high
+- Introduced by our change? yes (wording only)
+- Where: the comment at `dbuf.c:2073-2075` and commit message ¶1
+- Mechanism: `dmu_write_direct_done()` (`dmu_direct.c:88-92`) sets `DB_UNCACHED` when the write completes. NOFILL exists only while the Direct I/O write is in flight (`DR_IN_DMU_SYNC`, override not yet set), and the range lock then excludes frees. The NOFILL states that really reach `dbuf_free_range()` are:
+  - a block clone;
+  - the post-sync NOFILL with no records (eeca9a91);
+  - receive's embedded/redacted records (`dbuf.c:3266`, `3307`), which the message does not mention.
+
+  For embedded/redacted records with an older non-clone head, patch 1 turns master's EIO into a correct hole read. That is an improvement, just an undocumented one.
+- How to confirm: code read of `dmu_direct.c:80-92`.
+
+### F4: Undocumented behaviour changes of patch 1 (all harmless)
+- Patch: 1
+- Severity: low
+- Confidence: high
+- Introduced by our change? yes
+- Where: `dbuf.c:2086`
+- Mechanism:
+  - **NOFILL with no records** (sync race of eeca9a91) becomes UNCACHED. Harmless; it is equivalent by that commit's own argument.
+  - **NOFILL with an older clone head** (the `clone_prev` variant) becomes UNCACHED. The read result does not change:
+    - Master reads through the override BP; `dbuf_is_hole` → `dnode_block_freed_after(N-1)` finds the free and returns zeros.
+    - After the patch, `dmu_buf_get_bp_from_dbuf` uses `db_blkptr`, and `dbuf_is_hole` still takes the `dr_brtwrite` branch (it checks the head record, not the state), so it also returns zeros.
+    - `dmu_read_l0_bps` (`dmu.c:2884`, `2924`) keys on the head record, not the state, so it still returns EAGAIN.
+  - The old record keeps owning its ARC buf: `dmu_buf_will_clone_or_dio` only destroys `db_buf` when the head does not reference it. `dbuf_sync_leaf`, `dbuf_write`, `dbuf_write_done` and `dbuf_rele` (4410) do not depend on NOFILL vs UNCACHED.
+  - The new ASSERT `head->dr_txg < txg` is safe. Frees of user objects happen only in open context; `dbuf_undirty` asserts this itself. The tx is assigned after the range lock, so no newer record can exist.
+
+### F5: Test-1 can PASS without exercising the bug
+- Patch: test-1
+- Severity: low
+- Confidence: medium
+- Introduced by our change? yes (test)
+- Where: `block_cloning_clone_trunc_write.ksh:run_variant`
+- Mechanism: nothing checks that txg N-1 is still `S` when the clone, free and write in N run. If N-1 finishes first, the N-1 record is gone, the dbuf is destroyed on undirty, and an unfixed kernel passes. A smaller version of the same risk: `start_slow_sync` picks the open txg after `write_at`, so a txg boundary between them makes it sync an empty txg. Also:
+  - `cleanup` does not `wait` for the background `zpool sync` before `destroy_pool`. PR 20013 does.
+  - The test is Linux-only (`txgs` kstat, `FICLONERANGE`, `fallocate -p`). That is consistent with it being listed in `linux.run`.
+- How to fix: after the final `write_at`, run `log_must test "$(txg_state $txg)" = S` (or count iterations that exercised the race, as PR 20013 does), and add `wait $SYNC_PID` in cleanup.
+
+### F6: Test-2 detects the bug only on kernels with list debugging
+- Patch: test-2
+- Severity: low
+- Confidence: high
+- Introduced by our change? yes (test)
+- Where: `block_cloning_clone_concurrent_write.ksh:list_errors`, the `cmp` checks
+- Mechanism:
+  - On master the file content is still correct, because the second undirty and redirty keep A's data in `db_buf`. Only the `dr_children` list is corrupted, so without `CONFIG_DEBUG_LIST`/`LIST_HARDENED` the test passes on a broken kernel (unless the later sync crashes).
+  - If the clone and the `dd`s straddle a txg boundary, an iteration tests nothing.
+  - As in F2, it never covers hole destinations, which is the case that still panics.
+
+---
+
+## Misunderstandings / implicit assumptions
+- "A block clone (or Direct I/O write) leaves the dbuf DB_NOFILL": wrong for Direct I/O after it completes (F3).
+- "That state already exists via `dbuf_fix_old_data()`": true. Its `else` branch (`dbuf.c:1789-1791`) leaves an UNCACHED dbuf whose old record owns the ARC buf. But the `dmu_buf_will_fill_flags()`/`dbuf_assign_arcbuf()` comparison is weaker: there UNCACHED is transient, because the same thread moves to FILL at once under the same call.
+- "The next read finds the pending free in `dbuf_read_hole()`": true. The free is added to `dn_free_ranges[N]` before `dbuf_free_range()` (`dnode.c:2414-2430`). Only a `dbuf_dirty()` in N clears it, and that makes the dbuf dirty and CACHED. After N syncs, `db_blkptr` is a hole. With an older clone head, `dnode_block_freed_after()` is used because `dbuf_is_hole` keys on the head record, not the state.
+- "dn_maxblkid is 0 after truncate to 0": true, but only through `dmu_free_long_range(0, END)` succeeding (`dmu.c:1314`). That is why the 128K-truncate variant fails with EIO in `dmu_tx_count_write`, and the truncate-to-0 variant reaches `db_data == NULL`.
+- PR 20013's #16052 claim: that concern was about readers in `dbuf_read_impl`. It applies to the free path only for callers that free without a range lock, and I found none that can race a clone or Direct I/O write in-tree (F1). It is still the more robust condition.
+- Commit 2's mechanism is confirmed by `dbuf.c:2612-2622`: `list_head == dr` matches a recycled address. When `dn_nlevels == 1`, B's `dbuf_undirty` instead does `list_remove` on `dn_dirty_records` for a record that is not linked yet, which is a different corruption. The commit message only describes the `dr_children` case.
+
+## Patch 1 verdict / Patch 2 verdict
+- **Patch 1**: correct for every in-tree interleaving I could build, and it fixes the EIO and NULL `db_data` bug. In reachable cases it behaves the same as PR 20013. It is broader (it also fixes embedded/redact heads) but depends on range locks for safety (F1). Before upstreaming I'd narrow it to "a txg-N record was removed" (S1), fix the Direct I/O wording (F3), and harden test-1 (F5).
+- **Patch 2**: correctly removes the double link, the BRT double remove cannot happen, and dirty accounting stays balanced. It is incomplete: the CACHED-not-dirty window remains (F2), so debug builds panic on hole destinations. PR 19813's in-place conversion under `db_mtx` closes that window; I'd prefer it, or patch 2 should be combined with it. The two patches don't interact: patch 2 acts only while a txg-N clone record exists, and patch 1 only after the free has removed it, with range locks keeping the two apart.
+
+## Suggestions
+- S1: in `dbuf_free_range()`, record `had_dr = dbuf_find_dirty_eq(db, txg) != NULL` before `dbuf_undirty()`, and convert only if `had_dr && db_state == DB_NOFILL`. This removes F1 and keeps the bug fix.
+- S2: add a clone-into-hole variant to test-2, and consider moving test-1 to the `copy_file_range` (`clonefile -f`) approach so it can run in `common.run`.

@@ -1,0 +1,279 @@
+[    0.743898] ACPI: IRQ 4 override to edge(!), high(!)
+[    6.622589] spl: loading out-of-tree module taints kernel.
+[    6.700474] zfs: module license 'CDDL' taints kernel.
+[    6.700488] Disabling lock debugging due to kernel taint
+[    6.700515] zfs: module license taints kernel.
+nofill-vm: kernel 7.3.8, zfs 2.4.99-1 srcversion CAAC119AF963350D14DB211, build ourstheirs-after-debug, cpus 4, mem 3909 MiB
+[DEFAULT]
+pre =
+quiet = False
+pre_user =
+user =
+post_user =
+timeout = 1800
+post =
+outputdir = /var/tmp/test_results
+
+[tests/functional/block_cloning]
+tests = ['block_cloning_clone_trunc_write', 'block_cloning_clone_concurrent_write', 'block_cloning_concurrent_write', 'block_cloning_free_while_syncing', ]
+pre = setup
+post = cleanup
+tags = ['functional']
+[2026-12-11T21:43:49.945997] Test: /nix/store/8izprb19z20jcjyslfw4pfbm8z4q1x6i-zfs-user-ourstheirs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/setup (run as root) [00:00] [PASS]
+[2026-12-11T21:44:37.761610] Test: /nix/store/8izprb19z20jcjyslfw4pfbm8z4q1x6i-zfs-user-ourstheirs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write (run as root) [00:47] [PASS]
+[2026-12-11T21:44:53.343976] Test: /nix/store/8izprb19z20jcjyslfw4pfbm8z4q1x6i-zfs-user-ourstheirs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write (run as root) [00:15] [PASS]
+[   72.101778] VERIFY0(buf[i]) failed (-3511537836683972019)
+[   72.101782] PANIC at dbuf.c:1214:dbuf_verify()
+[   72.101783] Showing stack for process 4767
+[   72.101793] CPU: 1 UID: 0 PID: 4767 Comm: fio Tainted: P           OE       7.3.8 #1-NixOS PREEMPT(lazy) 
+[   72.101798] Tainted: [P]=PROPRIETARY_MODULE, [O]=OOT_MODULE, [E]=UNSIGNED_MODULE
+[   72.101799] Hardware name: QEMU Standard PC (Q35 + ICH9, 2009), BIOS rel-1.17.0-0-gb52ca86e094d-prebuilt.qemu.org 04/01/2014
+[   72.101805] Call Trace:
+[   72.101813]  <TASK>
+[   72.101815]  dump_stack_lvl+0x5d/0x80
+[   72.101833]  spl_panic+0xf7/0x11c [spl]
+[   72.101846]  dbuf_verify.part.0+0x89c/0x940 [zfs]
+[   72.102342]  dbuf_hold_impl+0x1ac/0xe20 [zfs]
+[   72.102579]  ? _raw_spin_unlock+0xe/0x30
+[   72.102587]  ? dmu_zfetch_prepare+0x676/0xbd0 [zfs]
+[   72.102843]  dbuf_hold+0x33/0x60 [zfs]
+[   72.103086]  dmu_buf_hold_array_by_dnode+0x17c/0x8e0 [zfs]
+[   72.103324]  dmu_write_uio_dnode+0x92/0x550 [zfs]
+[   72.103553]  ? _raw_spin_unlock+0xe/0x30
+[   72.103555]  ? dmu_tx_assign+0x268/0x820 [zfs]
+[   72.103794]  zfs_write+0x659/0x1050 [zfs]
+[   72.103992]  zpl_iter_write+0x18d/0x290 [zfs]
+[   72.104156]  vfs_write+0x284/0x570
+[   72.104166]  __x64_sys_pwrite64+0xaa/0x100
+[   72.104168]  do_syscall_64+0x11a/0x5f0
+[   72.104172]  ? spl_kvmalloc+0x105/0x190 [spl]
+[   72.104184]  ? spl_kvmalloc+0x105/0x190 [spl]
+[   72.104193]  ? kfree+0x154/0x480
+[   72.104203]  ? dbuf_evict_range+0x272/0x380 [zfs]
+[   72.104433]  ? dnode_rele+0x2e/0x80 [zfs]
+[   72.104669]  ? rrw_exit+0xc6/0x310 [zfs]
+[   72.104905]  ? _raw_spin_unlock+0xe/0x30
+[   72.104907]  ? zpl_fadvise+0x11c/0x270 [zfs]
+[   72.105067]  ? ksys_fadvise64_64+0x8d/0xc0
+[   72.105077]  ? __x64_sys_fadvise64+0x1c/0x30
+[   72.105079]  ? do_syscall_64+0x159/0x5f0
+[   72.105082]  ? do_syscall_64+0x159/0x5f0
+[   72.105084]  ? count_memcg_events+0xc7/0x180
+[   72.105091]  ? handle_mm_fault+0x1b5/0x2f0
+[   72.105096]  ? do_user_addr_fault+0x235/0x760
+[   72.105104]  ? irqentry_exit+0x4b/0x6a0
+[   72.105106]  ? do_syscall_64+0x90/0x5f0
+[   72.105108]  entry_SYSCALL_64_after_hwframe+0x77/0x7f
+[   72.105114] RIP: 0033:0x7fc781814432
+[   72.105117] Code: 08 0f 85 91 36 ff ff 49 89 fb 48 89 f0 48 89 d7 48 89 ce 4c 89 c2 4d 89 ca 4c 8b 44 24 08 4c 8b 4c 24 10 4c 89 5c 24 08 0f 05 <c3> 66 2e 0f 1f 84 00 00 00 00 00 0f 1f 00 f3 0f 1e fa 55 bf 01 00
+[   72.105118] RSP: 002b:00007fc74bfe6818 EFLAGS: 00000246 ORIG_RAX: 0000000000000012
+[   72.105122] RAX: ffffffffffffffda RBX: 000055f6f44925c0 RCX: 00007fc781814432
+[   72.105125] RDX: 0000000000001000 RSI: 000055f6f4492790 RDI: 000000000000001a
+[   72.105128] RBP: 00007fc74bfe6840 R08: 0000000000000000 R09: 0000000000000000
+[   72.105129] R10: 0000000000001000 R11: 0000000000000246 R12: 00007fc7786cb940
+[   72.105129] R13: 0000000000000001 R14: 0000000000001000 R15: 0000000000000001
+[   72.105133]  </TASK>
+[  247.289382] INFO: task fio:4736 blocked for more than 122 seconds.
+[  247.289412]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.289414] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.295708] INFO: task fio:4736 is blocked on a mutex likely owned by task fio:4767.
+[  247.295710] INFO: task fio:4737 blocked for more than 122 seconds.
+[  247.295713]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.295715] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.299769] INFO: task fio:4737 is blocked on a mutex likely owned by task fio:4767.
+[  247.299770] INFO: task fio:4738 blocked for more than 122 seconds.
+[  247.299774]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.300366] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.309346] INFO: task fio:4738 is blocked on a mutex likely owned by task fio:4767.
+[  247.309349] INFO: task fio:4739 blocked for more than 122 seconds.
+[  247.309352]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.309354] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.313846] INFO: task fio:4739 is blocked on a mutex likely owned by task fio:4767.
+[  247.313849] INFO: task fio:4740 blocked for more than 122 seconds.
+[  247.313852]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.313853] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.320423] INFO: task fio:4740 is blocked on a mutex likely owned by task fio:4767.
+[  247.320429] INFO: task fio:4741 blocked for more than 122 seconds.
+[  247.320432]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.320433] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.323934] INFO: task fio:4741 is blocked on a mutex likely owned by task fio:4767.
+[  247.323937] INFO: task fio:4742 blocked for more than 122 seconds.
+[  247.323940]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.323942] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.328111] INFO: task fio:4742 is blocked on a mutex likely owned by task fio:4767.
+[  247.328114] INFO: task fio:4743 blocked for more than 122 seconds.
+[  247.328116]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.328118] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.333576] INFO: task fio:4743 is blocked on a mutex likely owned by task fio:4767.
+[  247.333578] INFO: task fio:4744 blocked for more than 122 seconds.
+[  247.333581]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.333583] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.335860] INFO: task fio:4744 is blocked on a mutex likely owned by task fio:4767.
+[  247.335862] INFO: task fio:4745 blocked for more than 122 seconds.
+[  247.335865]       Tainted: P           OE       7.3.8 #1-NixOS
+[  247.335867] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  247.340107] INFO: task fio:4745 is blocked on a mutex likely owned by task fio:4764.
+[2026-12-11T22:14:53.362356] Test: /nix/store/8izprb19z20jcjyslfw4pfbm8z4q1x6i-zfs-user-ourstheirs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_concurrent_write (run as root) [30:00] [KILLED]
+[2026-12-11T22:15:24.617887] Test: /nix/store/8izprb19z20jcjyslfw4pfbm8z4q1x6i-zfs-user-ourstheirs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_free_while_syncing (run as root) [00:31] [FAIL]
+[2026-12-11T22:15:55.946764] Test: /nix/store/8izprb19z20jcjyslfw4pfbm8z4q1x6i-zfs-user-ourstheirs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/cleanup (run as root) [00:31] [FAIL]
+
+Results Summary
+PASS	   3
+FAIL	   2
+KILLED	   1
+
+Running Time:	00:32:06
+Percent passed:	50.0%
+Log directory:	/var/tmp/test_results/20261211T214349
+--- /var/tmp/test_results/20261211T214349/output/block_cloning/block_cloning_clone_concurrent_write/stdout
+  pool: testpool
+  vdev: 3e00ea32fd7badc3
+iotype: all
+removed all registered handlers
+Added handler 54 with the following properties:
+  pool: testpool
+  vdev: 3e00ea32fd7badc3
+iotype: all
+removed all registered handlers
+Added handler 55 with the following properties:
+  pool: testpool
+  vdev: 3e00ea32fd7badc3
+iotype: all
+removed all registered handlers
+Added handler 56 with the following properties:
+  pool: testpool
+  vdev: 3e00ea32fd7badc3
+iotype: all
+removed all registered handlers
+Added handler 57 with the following properties:
+  pool: testpool
+  vdev: 3e00ea32fd7badc3
+iotype: all
+removed all registered handlers
+Added handler 58 with the following properties:
+  pool: testpool
+  vdev: 3e00ea32fd7badc3
+iotype: all
+removed all registered handlers
+Added handler 59 with the following properties:
+  pool: testpool
+  vdev: 3e00ea32fd7badc3
+iotype: all
+removed all registered handlers
+Added handler 60 with the following properties:
+  pool: testpool
+  vdev: 3e00ea32fd7badc3
+iotype: all
+removed all registered handlers
+
+Traversing all blocks to verify nothing leaked ...
+
+
+	No leaks (block sum matches space maps exactly)
+
+	bp count:                   223
+	ganged count:                 0
+	bp logical:            22611968      avg: 101398
+	bp physical:           13369856      avg:  59954     compression:   1.69
+	bp allocated:          13530112      avg:  60673     compression:   1.67
+	bp deduped:                   0    ref>1:      0   deduplication:   1.00
+	bp cloned:                    0    count:      0
+	Normal class:          13538304     used:  5.38%
+	Embedded log class              0     used:  -nan%
+
+	additional, non-pointer bps of type 0:         26
+	Dittoed blocks on same vdev: 95
+
+Concurrent writes into a block cloned in the same txg are safe
+NOTE: Performing local cleanup via log_onexit (cleanup)
+--- /var/tmp/test_results/20261211T214349/output/block_cloning/block_cloning_clone_trunc_write/stdout
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000156148 s, 52.5 MB/s
+removed all registered handlers
+NOTE: variant punch on /testpool/file.punch.2
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000146086 s, 56.1 MB/s
+Added handler 8 with the following properties:
+  pool: testpool
+  vdev: 2e9007718efb2083
+iotype: all
+		    cmp -s - /var/tmp/bclone_trunc_write/zero
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000156812 s, 52.2 MB/s
+removed all registered handlers
+NOTE: variant fullblock on /testpool/file.fullblock.2
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000133628 s, 61.3 MB/s
+Added handler 9 with the following properties:
+  pool: testpool
+  vdev: 2e9007718efb2083
+iotype: all
+1+0 records in
+1+0 records out
+131072 bytes (131 kB, 128 KiB) copied, 0.000355468 s, 369 MB/s
+removed all registered handlers
+NOTE: variant clone_prev on /testpool/file.clone_prev.2
+Added handler 10 with the following properties:
+  pool: testpool
+  vdev: 2e9007718efb2083
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000192981 s, 42.4 MB/s
+removed all registered handlers
+
+Traversing all blocks to verify nothing leaked ...
+
+
+	No leaks (block sum matches space maps exactly)
+
+	bp count:                    66
+	ganged count:                 0
+	bp logical:             2371072      avg:  35925
+	bp physical:             195584      avg:   2963     compression:  12.12
+	bp allocated:            287744      avg:   4359     compression:   8.24
+	bp deduped:                   0    ref>1:      0   deduplication:   1.00
+	bp cloned:                    0    count:      0
+	Normal class:           2617344     used:  1.04%
+	Embedded log class              0     used:  -nan%
+
+	additional, non-pointer bps of type 0:         27
+	Dittoed blocks on same vdev: 37
+
+A cloned block freed in the same txg reads and writes correctly
+NOTE: Performing local cleanup via log_onexit (cleanup)
+--- /var/tmp/test_results/20261211T214349/output/block_cloning/block_cloning_concurrent_write/stdout
+5
+Added handler 61 with the following properties:
+  pool: testpool
+  vdev: a3f50e14c392d773
+iotype: read
+--- /var/tmp/test_results/20261211T214349/output/block_cloning/block_cloning_free_while_syncing/stdout
+ASSERTION: A cloned block freed while its previous write syncs reads as a hole
+ERROR: zpool create -o feature@block_cloning=enabled testpool loop0 loop1 loop2 exited 1
+NOTE: Performing local cleanup via log_onexit (cleanup)
+ERROR: zpool destroy -f testpool Retry in 1 seconds
+ERROR: zpool destroy -f testpool Retry in 2 seconds
+ERROR: zpool destroy -f testpool Retry in 4 seconds
+ERROR: zpool destroy -f testpool Retry in 8 seconds
+ERROR: zpool destroy -f testpool Retry in 16 seconds
+ERROR: zpool destroy -f testpool exited 1
+NOTE: Performing local cleanup via log_onexit ()
+--- /var/tmp/test_results/20261211T214349/output/block_cloning/cleanup/stdout
+ERROR: zpool destroy -f testpool Retry in 1 seconds
+ERROR: zpool destroy -f testpool Retry in 2 seconds
+ERROR: zpool destroy -f testpool Retry in 4 seconds
+ERROR: zpool destroy -f testpool Retry in 8 seconds
+ERROR: zpool destroy -f testpool Retry in 16 seconds
+ERROR: zpool destroy -f testpool exited 1
+--- /var/tmp/test_results/20261211T214349/output/block_cloning/setup/stdout
+1
+1
+nofill-zts: FAIL (block_cloning_clone_trunc_write block_cloning_clone_concurrent_write block_cloning_concurrent_write block_cloning_free_while_syncing)
+nofill-vm: zts exited with 1
+nofill-vm: power off: done

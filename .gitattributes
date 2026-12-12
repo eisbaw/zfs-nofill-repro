@@ -1,0 +1,2 @@
+# hyp stores data by SHA-256 of the exact bytes: never convert line endings
+hyp/assets/** -text

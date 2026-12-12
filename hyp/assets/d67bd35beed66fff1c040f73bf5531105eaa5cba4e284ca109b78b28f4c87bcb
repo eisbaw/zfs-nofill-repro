@@ -1,0 +1,212 @@
+warning: Git tree '/tmp/zfsdev/repro-cm' is dirty
+these 4 derivations will be built:
+  /nix/store/3k448dsfpqw4x2pmwl8gzk2cqkdycbxh-nofill-init.drv
+  /nix/store/q9k8idwl8qsf09iqcm120iyln6h2js6i-closure-info.drv
+  /nix/store/z5jpf1kkazvy7bippqlvvm5r9h1pq5gm-initrd.drv
+  /nix/store/6crylr4iig3fawaqxhz4abvd9am8h1w3-nofill-vm-master-after.drv
+building '/nix/store/3k448dsfpqw4x2pmwl8gzk2cqkdycbxh-nofill-init.drv'...
+building '/nix/store/q9k8idwl8qsf09iqcm120iyln6h2js6i-closure-info.drv'...
+building '/nix/store/z5jpf1kkazvy7bippqlvvm5r9h1pq5gm-initrd.drv'...
+building '/nix/store/6crylr4iig3fawaqxhz4abvd9am8h1w3-nofill-vm-master-after.drv'...
+nofill-run: master-after zts block_cloning_clone_trunc_write (4 cpus, 4G), log /tmp/zfsdev/runs-v2/master-after-zts-20261212-103130.log
+[    0.806421] ACPI: IRQ 4 override to edge(!), high(!)
+[    9.924010] spl: loading out-of-tree module taints kernel.
+[   10.058903] zfs: module license 'CDDL' taints kernel.
+[   10.058917] Disabling lock debugging due to kernel taint
+[   10.058948] zfs: module license taints kernel.
+nofill-vm: kernel 7.3.8, zfs 2.4.99-1 srcversion 2CE63493E6724AC13F43E32, build master-after, cpus 4, mem 3909 MiB
+[DEFAULT]
+pre =
+quiet = False
+pre_user =
+user =
+post_user =
+timeout = 1800
+post =
+outputdir = /var/tmp/test_results
+
+[tests/functional/block_cloning]
+tests = ['block_cloning_clone_trunc_write', ]
+pre = setup
+post = cleanup
+tags = ['functional']
+[2026-12-12T09:31:43.409766] Test: /nix/store/5sqk3yiqs00i76g7f469b2z9ndwfn471-zfs-user-master-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/setup (run as root) [00:00] [PASS]
+[2026-12-12T09:32:30.711688] Test: /nix/store/5sqk3yiqs00i76g7f469b2z9ndwfn471-zfs-user-master-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write (run as root) [00:47] [PASS]
+[2026-12-12T09:32:30.785166] Test: /nix/store/5sqk3yiqs00i76g7f469b2z9ndwfn471-zfs-user-master-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/cleanup (run as root) [00:00] [PASS]
+
+Results Summary
+PASS	   3
+
+Running Time:	00:00:47
+Percent passed:	100.0%
+Log directory:	/var/tmp/test_results/20261212T093143
+--- /var/tmp/test_results/20261212T093143/output/block_cloning/block_cloning_clone_trunc_write/stdout
+ASSERTION: A cloned block freed in the same txg reads and writes correctly
+100
+    tr '\0' '\314' > /var/tmp/bclone_trunc_write/cc
+    tr '\0' '\314' > /var/tmp/bclone_trunc_write/cc-full
+NOTE: variant trunc128k on /testpool/file.trunc128k.1
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000162627 s, 50.4 MB/s
+Added handler 1 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000206777 s, 39.6 MB/s
+removed all registered handlers
+NOTE: variant trunc128k on /testpool/file.trunc128k.2
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000292614 s, 28.0 MB/s
+Added handler 2 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.00016336 s, 50.1 MB/s
+removed all registered handlers
+NOTE: variant trunc0 on /testpool/file.trunc0.1
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000142292 s, 57.6 MB/s
+Added handler 3 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000542962 s, 15.1 MB/s
+removed all registered handlers
+NOTE: variant trunc0 on /testpool/file.trunc0.2
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000125597 s, 65.2 MB/s
+Added handler 4 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000153815 s, 53.3 MB/s
+removed all registered handlers
+NOTE: variant punch on /testpool/file.punch.1
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000212321 s, 38.6 MB/s
+Added handler 5 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+		    cmp -s - /var/tmp/bclone_trunc_write/zero
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000162578 s, 50.4 MB/s
+removed all registered handlers
+NOTE: txg 39 C, open txg 40 -> 42 after the write, repeating
+NOTE: variant punch on /testpool/file.punch.2
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 8.7699e-05 s, 93.4 MB/s
+Added handler 6 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+		    cmp -s - /var/tmp/bclone_trunc_write/zero
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000119277 s, 68.7 MB/s
+removed all registered handlers
+NOTE: variant punch on /testpool/file.punch.3
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 7.2987e-05 s, 112 MB/s
+Added handler 7 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+		    cmp -s - /var/tmp/bclone_trunc_write/zero
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000167518 s, 48.9 MB/s
+removed all registered handlers
+NOTE: variant fullblock on /testpool/file.fullblock.1
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000184221 s, 44.5 MB/s
+Added handler 8 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+1+0 records in
+1+0 records out
+131072 bytes (131 kB, 128 KiB) copied, 0.000273754 s, 479 MB/s
+removed all registered handlers
+NOTE: variant fullblock on /testpool/file.fullblock.2
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.00010472 s, 78.2 MB/s
+Added handler 9 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+1+0 records in
+1+0 records out
+131072 bytes (131 kB, 128 KiB) copied, 0.000472155 s, 278 MB/s
+removed all registered handlers
+NOTE: variant clone_prev on /testpool/file.clone_prev.1
+Added handler 10 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000155735 s, 52.6 MB/s
+removed all registered handlers
+NOTE: variant clone_prev on /testpool/file.clone_prev.2
+Added handler 11 with the following properties:
+  pool: testpool
+  vdev: cc385792870acb94
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000162881 s, 50.3 MB/s
+removed all registered handlers
+
+Traversing all blocks to verify nothing leaked ...
+
+
+	No leaks (block sum matches space maps exactly)
+
+	bp count:                    66
+	ganged count:                 0
+	bp logical:             2371072      avg:  35925
+	bp physical:             196096      avg:   2971     compression:  12.09
+	bp allocated:            289280      avg:   4383     compression:   8.20
+	bp deduped:                   0    ref>1:      0   deduplication:   1.00
+	bp cloned:                    0    count:      0
+	Normal class:           2885120     used:  1.15%
+	Embedded log class              0     used:  -nan%
+
+	additional, non-pointer bps of type 0:         27
+	Dittoed blocks on same vdev: 37
+
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+A cloned block freed in the same txg reads and writes correctly
+NOTE: Performing local cleanup via log_onexit (cleanup)
+100
+--- /var/tmp/test_results/20261212T093143/output/block_cloning/cleanup/stdout
+1
+1
+--- /var/tmp/test_results/20261212T093143/output/block_cloning/setup/stdout
+1
+1
+nofill-zts: PASS (block_cloning_clone_trunc_write)
+nofill-vm: zts exited with 0
+nofill-vm: power off: done
+[   58.950693] sysrq: Power Off
+[   58.952761] reboot: Power down
+nofill-run: master-after zts: PASS

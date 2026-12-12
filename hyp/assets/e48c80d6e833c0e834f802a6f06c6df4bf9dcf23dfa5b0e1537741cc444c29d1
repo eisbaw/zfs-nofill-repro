@@ -1,0 +1,94 @@
+I have completed the analysis. Here is the review.
+
+## Files Reviewed
+- `module/zfs/dbuf.c` — `dbuf_free_range()` 2027-2148 (patch 1 at 2074-2092), `dmu_buf_will_dirty_flags()` 2777-2852 (patch 2 at 2830-2847), `dbuf_undirty()` 2677-2774, `dmu_buf_get_bp_from_dbuf()` 2909-2933, `dmu_buf_will_clone_or_dio()` 2982-3050, `dmu_buf_will_fill_flags()` 3074-3110, `dbuf_assign_arcbuf()` 3322-3420, `dbuf_is_hole()`/`dbuf_read_hole()` 1459-1526, `dbuf_read()` 1810-1940, `dbuf_read_impl()` ~1700-1790, `dbuf_read_done()` 1365-1410, `dbuf_fix_old_data()` 1731-1800, `dbuf_dirty()` 2440-2650, `dbuf_redirty()` 2280, `dbuf_sync_leaf()` 4905-5060, `dbuf_write_done()` 5255-5340, `dbuf_clear_data()` 1250-1263, `dbuf_verify()` (incl. the VERIFY0(buf[i]) hole check)
+- `module/zfs/dmu.c` — `dmu_brt_clone()` 2989-3070, `dmu_write_impl()` 1460-1500, `dmu_write_uio_dnode()` 1700-1762
+- `module/zfs/dmu_tx.c` — `dmu_tx_count_write()` 225-290 (dn_maxblkid==0 branch)
+- `module/zfs/dmu_direct.c` — `dmu_write_direct()`/`dmu_write_direct_done()` 73-220 (sets DB_UNCACHED at :92), `dmu_read_abd()` 280-370
+- `module/zfs/dnode.c` — `dnode_free_range()` 2245-2435 (free ranges recorded before `dbuf_free_range()`), `dnode_block_freed[_after]()` 2450-2500
+- `module/zfs/zfs_vnops.c` — `zfs_clone_range()` 2096-2220 (writer rangelock `outlr` held across `zfs_clone_range_locked()`/`dmu_brt_clone()`), `zfs_write()` 720-1000 (rangelock held across DIO write loop)
+- `module/zfs/zvol.c` 600-660, 820-880; `module/zfs/brt.c` 700-790, 930-1050; `module/zfs/spa_stats.c` 200-260/400-420; `module/zfs/txg.c` 395-425
+- `tests/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write.ksh` (new), `block_cloning_clone_concurrent_write.ksh` (new), `tests/runfiles/linux.run`, `tests/Makefile.am`, `block_cloning.kshlib`, `setup.ksh`
+- `/tmp/zfsdev/pr20013.diff`, `/tmp/zfsdev/pr19813.diff`, `git show eeca9a91d` (merged #16052)
+
+## Findings
+
+### F1: Patch 2 leaves the dbuf CACHED and undirty over a hole between undirty and re-dirty; test-2 cannot catch it
+- Patch: 2, test-2
+- Severity: critical on debug kernels (panic); benign-by-luck in production
+- Confidence: high (already observed in VM; mechanism verified in code)
+- Introduced by our change? The window itself exists on master (master undirties unconditionally); patch 2 keeps it and makes it the surviving bug once the double-add is fixed. Reported as instructed ("known-incomplete"), with the new point that our test does not cover it.
+- Where: `module/zfs/dbuf.c:dmu_buf_will_dirty_flags:2844-2848` (undirty) then `:2850` (`dbuf_dirty()`); panic site `dbuf_verify()` (the `db_blkptr` hole + `db_dirtycnt == 0` + nonzero `db_data` loop).
+- Mechanism: writer A of a block cloned in this txg reads the clone data (state → DB_CACHED, `db_blkptr` is a hole when the destination block had no underlying allocation — e.g. fresh clone target as in PR 19813's test), then `dbuf_undirty()` drops the clone record: `db_dirtycnt == 0`, nonzero `db_data` over a hole. Until A's `dbuf_dirty()` runs, any `dbuf_hold_impl()` (e.g. writer B in `dmu_write_uio_dnode()`) trips `VERIFY0(buf[i])`. Production-harm mitigation I verified: eviction needs holds==0 (A holds the dbuf), the txg cannot quiesce/sync in the window (A's tx is still open, `tc_count` pins it), and readers see the correct clone data. So the residual is the debug ASSERT plus the fragility of the window. Crucially, **test-2 clones over a `cp`'d file whose block 1 exists on disk (`db_blkptr` is not a hole), so the `dbuf_verify` panic cannot fire in our test even with the window open** — patch 2 + test-2 could be merged green while PR 19813's scenario still panics.
+- How to confirm or refute: run PR 19813's `block_cloning_concurrent_write` (hole-backed clone destination) on a debug build with patch 2 — panics as observed. To make our own test cover it, add a variant cloning into a newly created (sparse) file before the concurrent writes.
+
+### F2: Patch-1 commit message's "(or Direct I/O write)" claim is inaccurate for `dbuf_free_range()`
+- Patch: 1
+- Severity: low (commit-message precision, not code)
+- Confidence: high
+- Introduced by our change? n/a (message only)
+- Where: commit 6391a7a1 message; code facts: `module/zfs/dmu_direct.c:92` (`dmu_write_direct_done()` sets `db_state = DB_UNCACHED`), `dbuf.c:2069-2072`.
+- Mechanism: by the time a Direct I/O write syscall returns, the dbuf is DB_UNCACHED (with the `dr_diowrite` record), so `dbuf_free_range()` skips it via the pre-existing UNCACHED branch and never runs the new code. A NOFILL dbuf with a diowrite record exists only while the DIO zio is in flight, and that whole window (from `dmu_buf_will_clone_or_dio()` through `zio_wait()` in `dmu_write_abd_impl()`) runs under the writer's range lock in `zfs_write()`, which excludes any truncate/punch of the same block. So the free path can only ever see NOFILL dbufs from clones (or embedded/redact writes, F5). The fix happens to be DIO-safe, but there is no DIO instance of the bug it fixes here.
+- How to confirm or refute: code read above; or instrument the new branch to log `dr->dt.dl.dr_diowrite` — it will never fire.
+
+### F3: The PR 20013 / #16052 objection ("not-yet-dirtied NOFILL dbuf must not be made UNCACHED") does not apply to `dbuf_free_range()`
+- Patch: 1
+- Severity: low (no code change needed; a comment would help)
+- Confidence: high
+- Introduced by our change? no — this answers the brief's open question
+- Where: `module/zfs/dbuf.c:dmu_buf_will_clone_or_dio:3044-3051` (NOFILL set, db_mtx dropped, `dbuf_dirty()` last); `zfs_vnops.c:zfs_clone_range:2181-2210`; `zfs_vnops.c:zfs_write` rangelock at ~740; `zvol.c:829-836`.
+- Mechanism: #16052 (eeca9a91d) refused to flip NOFILL→UNCACHED **in `dbuf_read_impl()`**, because readers can reach it without the range lock while a cloner sits between "set NOFILL" and "dbuf_dirty()". `dbuf_free_range()` is on the other side of that lock: every in-tree free of a data block is performed with the writer range lock held over the freed range (zfs truncate via `zfs_freesp`, punch via `zfs_free_range`, zvol clone/free via `zv_rangelock`, receive single-threaded per object, whole-object free only after the znode is dead), and a clone/DIO of the same block holds the writer lock across all of `dmu_brt_clone()`/`dmu_write_direct()`, including the not-yet-dirtied window. I could not construct an interleaving where `dbuf_free_range()` observes the transient. The safety is by caller convention, though — nothing in `dmu_buf_will_clone_or_dio()` asserts it — so a brief comment at the new transition ("safe because frees are range-lock-serialized against clones/DIO of the same block") would preempt the upstream objection.
+- How to confirm or refute: try to name a caller pair that reaches `dbuf_free_range()` and `dmu_brt_clone()` for the same dnode+blkid without the range lock; I found none (ZIL replay paths are single-threaded at mount).
+
+### F4: test-1 `clone_prev` variant may silently not exercise the "older clone head record" path
+- Patch: test-1
+- Severity: low (coverage, not correctness — both paths must behave correctly and the test verifies behavior)
+- Confidence: medium
+- Introduced by our change? n/a (test quality)
+- Where: `block_cloning_clone_trunc_write.ksh` (`clone_prev` variant); code: `dbuf_write()` for a brtwrite record issues a `zio_write` with NULL data/size 0 through `zio_write_override(..., brtwrite=TRUE)` → INTERLOCK pipeline, i.e. **no vdev I/O, hence not slowed by the zinject delay**, and the record is removed at `dbuf_write_done()` as soon as `dnode_sync()` of the file runs early in `spa_sync()`.
+- Mechanism: `wait_syncing` returns when the txgs kstat shows 'S', which is set in `spa_txg_history_init_io()` immediately *before* `spa_sync()`. The following `truncate`+`write_at` race against `dnode_sync` reaching the file's dnode. If dnode sync wins, the N-1 brtwrite record is already gone, the dbuf is NOFILL with an empty dirty list, and the variant tests only the trivial sub-case. Unlike PR 20013's test, there is no `exercised` counter to prove the intended state occurred.
+- How to confirm or refute: add a debug kstat/dtrace probe on the new `DTRACE_SET_STATE(db, "freed a cloned block")` firing with a brtwrite head record, or assert on it in a debug run; alternatively delay dnode sync (not vdev I/O) to make it deterministic.
+
+### F5: Patch 1 also changes behavior for NOFILL dbufs from `dmu_buf_write_embedded()` / `dmu_buf_redact()` — unmentioned in the commit message
+- Patch: 1
+- Severity: low
+- Confidence: high that the behavior change exists; high that it is benign-to-beneficial
+- Introduced by our change? yes (implicit scope widening)
+- Where: `module/zfs/dbuf.c:3266` (`dmu_buf_write_embedded`), `:3307` (`dmu_buf_redact`) → `dmu_buf_will_not_fill()` leaves NOFILL with an ordinary override record (not brtwrite).
+- Mechanism: a receive that writes an embedded record into block B and frees B in the same txg (e.g. `dmu_recv.c:5252` `dnode_free_range`) hits the identical EIO/NULL-data state on master; patch 1 converts these dbufs to UNCACHED as well, so reads see the pending free via `dbuf_read_hole()`. This extends the fix beyond clones — good, but PR 20013's narrower condition (`dr_brtwrite` only) would *not* cover it, which is an argument for our broader condition. Harmless cases also converted: NOFILL with empty dirty list and NOFILL with older brtwrite head both already read correctly on master (verified: `dmu_buf_get_bp_from_dbuf()` returns `db_blkptr` when `dr == NULL`, and `dbuf_is_hole()` finds the free via `dnode_block_freed[_after]()` regardless of state); for those the transition is a no-op behaviorally — `dmu_buf_will_fill_flags()`/`dbuf_assign_arcbuf()`/`dmu_buf_will_dirty_flags()` all funnel UNCACHED and NOFILL to the same outcomes.
+- How to confirm or refute: code read; a receive-side ZTS test with embedded records + frees would demonstrate the extension.
+
+### F6: test-2's corruption detection depends on kernel config and `dmesg` access
+- Patch: test-2
+- Severity: low
+- Confidence: high
+- Introduced by our change? n/a (test quality)
+- Where: `block_cloning_clone_concurrent_write.ksh` (`list_errors` greps `dmesg` for `list_add|list_del|double add`).
+- Mechanism: without CONFIG_DEBUG_LIST the double-add corrupts `dr_children` silently; the file-content `cmp` still passes (the writes themselves are correctly ordered), so detection then relies on a later crash/hang during sync/export/`zdb -b`, which may not materialize — a false PASS is possible on non-debug kernels (the commit's repro used CONFIG_LIST_HARDENED+CONFIG_BUG_ON_DATA_CORRUPTION; Ubuntu CI kernels have CONFIG_DEBUG_LIST=y, so this is mostly a non-Ubuntu concern). `dmesg` unreadable (kernel.dmesg_restrict under a non-root harness) would instead false-FAIL; ZTS runs as root, so unlikely. Baseline-counting (`errs0`) is done correctly.
+- How to confirm or refute: run on a kernel without CONFIG_DEBUG_LIST with the fix reverted.
+
+### F7: test-1 depends on `zfs_txg_history` being non-zero
+- Patch: test-1
+- Severity: low
+- Confidence: high
+- Introduced by our change? n/a (test environment)
+- Where: `block_cloning_clone_trunc_write.ksh` (`wait_syncing`/`start_slow_sync` parse `/proc/spl/kstat/zfs/$TESTPOOL/txgs`); `module/zfs/spa_stats.c:319` (`zfs_txg_history == 0` → no entries).
+- Mechanism: with `zfs_txg_history=0` the file exists (`test -r` passes) but stays empty → `start_slow_sync` finds no open txg / `wait_syncing` times out → false FAIL. Default is 100 and nothing in ZTS changes it, so this is only a custom-tuned-environment hazard. The kstat column usage itself is correct (col 1 txg, col 3 state; 'S' = TXG_STATE_SYNCED = "spa_sync running", 'C' = committed — verified in `spa_txg_history_show()`/`spa_txg_history_set()`), and the 1 s × 4-lane delay makes the S-window long enough that missing it is implausible.
+- How to confirm or refute: `echo 0 > /sys/module/zfs/parameters/zfs_txg_history` and run.
+
+## Misunderstandings / implicit assumptions
+
+- **Patch-1 commit message, "That state already exists: dbuf_free_range() leaves a CACHED dbuf ... (UNCACHED, no db_buf or db_data, the older record owning the old ARC buffer ...)"** — verified accurate, via a non-obvious path: `dbuf_fix_old_data()`'s else branch calls `dbuf_clear_data()`, and `dbuf_clear_data()` (dbuf.c:1256-1258) is what flips the state to DB_UNCACHED. The claim holds, but it rests on `dbuf_clear_data()`'s side effect, not on anything in `dbuf_fix_old_data()` itself.
+- **Patch-1 commit message, "If the head record is an older clone or Direct I/O write ... dbuf_read_hole() checks the frees after that record's txg with dnode_block_freed_after()"** — verified in `dbuf_is_hole()` (dbuf.c:1484-1492), which keys off `dr_brtwrite||dr_diowrite` independent of `db_state`, so it covers the new UNCACHED state. However, the DIO half of the sentence describes a state the free path cannot observe (F2): completed DIO dbufs are already UNCACHED, so `dbuf_free_range()` skips them one branch earlier.
+- **Patch-1 commit message, "dmu_buf_will_dirty() ignores the EIO, dbuf_dirty() adds a record without data"** — verified: `(void) dbuf_read(...)` at dbuf.c:2828 (post-patch numbering) discards the error, and `dbuf_dirty()` skips `data_old` for NOFILL dbufs (dbuf.c:2489-2516), leaving `dr_data`/`db_data` NULL before the `memcpy`/`zfs_uio_fault_move`. The trunc128k-EIO vs trunc0-NULL-copy distinction in the test comment is also accurate: `dmu_free_range()` only zeroes `dn_maxblkid` for a full-file free (dmu.c:1311-1313), so after truncate-to-128K `dmu_tx_count_write()`'s `dn_maxblkid != 0` branch pre-reads block 1 and surfaces EIO, while after truncate-to-0 the pre-read is skipped.
+- **Patch-2 commit message mechanism (kmem-cache address reuse → double `list_add`)** — verified against `dbuf_dirty()`: it drops db_mtx to dirty the parent, then re-checks `list_head(&db->db_dirty_records) == dr` (dbuf.c:2617-2623); a freed-and-reallocated record at the same address satisfies that check and gets linked twice. The fix (skip undirty when the current record is no longer `dr_brtwrite`) closes exactly this: the foreign record is never freed, so no stale-address match can occur. I also verified the remaining orderings (A between undirty and dirty while B creates the record first; both writers' rechecks serialized by db_mtx) are safe.
+- **PR 20013's reading of #16052** — #16052's "impossible to safely change the dbuf state" was scoped to the read path ("protected only by the range lock" = readers may not hold it). It does not transfer to `dbuf_free_range()`, whose callers hold the writer side of that same lock (F3). Our blanket transition is therefore safe today; the missing piece is that this invariant is only conventional — worth one comment line.
+- **`dbuf_sync_leaf()` compatibility of the new state** — verified: the DB_UNCACHED branch (dbuf.c:4922-4925, "freed since it was dirtied", `ASSERT0P(db->db.db_data)`) is exactly the state patch 1 creates (NOFILL dbufs have `db_buf == db_data == NULL`; the older record owns its detached ARC buffer, written and freed via `dr_data != db->db_buf` in `dbuf_write_done()`, dbuf.c:5305-5312). No ARC buffer or BRT leak: the dropped clone record did `brt_pending_remove()` in `dbuf_undirty()` and carried `dr_data == NULL`; the old on-disk BP is freed by the pending free recorded in `dn_free_ranges` before `dbuf_free_range()` runs (dnode.c:2411-2430 ordering).
+
+## Patch 1 verdict
+
+Correct, complete for the stated bug, and safe to upstream. The new ASSERT is sound: db_mtx is held continuously from `dbuf_undirty()` through the ASSERT (neither `brt_pending_remove()`, `dbuf_unoverride()`, nor `arc_buf_destroy()` drops it), and no new record for this txg can be inserted without db_mtx. The transition is broader than PR 20013's (it also converts empty-record and older-clone-head NOFILL dbufs, which were not broken, and embedded/redact NOFILL dbufs, which were — F5); I verified each extra case is benign or beneficial (F3, F5). Versus PR 20013: ours additionally covers the same-txg-DIO-then-free and embedded-write cases; PR 20013's is more conservative but its motivating concern (#16052) does not apply to the free path. Suggest: one comment line citing the range-lock invariant, and trimming the "(or Direct I/O write)" claim (F2).
+
+## Patch 2 verdict
+
+Correctly fixes the described double-add race, and the recheck logic handles all orderings I could construct — but **not safe to upstream as-is**: the undirty→redirty window leaves the dbuf CACHED-over-hole with `db_dirtycnt == 0`, which panics debug kernels in `dbuf_verify()` (observed with PR 19813's test; F1), and our test-2 cannot detect that window because its clone destination is fully backed by real blocks. PR 19813's in-place `dbuf_redirty_clone()` eliminates the window entirely (the record never leaves the list, accounting is fixed in place) and is the better fix; if patch 2 is kept instead, it needs at minimum a hole-backed-destination variant in test-2 and an answer for the `dbuf_verify` window. No interaction problems between patch 1 and patch 2: patch 1's UNCACHED dbufs skip the brtwrite fast path in `dmu_buf_will_dirty_flags()` (state is neither CACHED nor NOFILL at entry) and re-enter as ordinary hole reads.

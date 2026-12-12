@@ -1,0 +1,282 @@
+these 4 derivations will be built:
+  /nix/store/yq96bh335hv3bklrh39m9d5y5653iwkk-nofill-init.drv
+  /nix/store/x2bz9bhz2vjfachfj31i6vran6ljm9vd-closure-info.drv
+  /nix/store/db32h43mc143fsvzk86g87nwa8mvymrb-initrd.drv
+  /nix/store/ng7hy26fcyawr365dnsngdrih3dzc449-nofill-vm-upstreamprs-after-debug.drv
+building '/nix/store/yq96bh335hv3bklrh39m9d5y5653iwkk-nofill-init.drv'...
+building '/nix/store/x2bz9bhz2vjfachfj31i6vran6ljm9vd-closure-info.drv'...
+building '/nix/store/db32h43mc143fsvzk86g87nwa8mvymrb-initrd.drv'...
+building '/nix/store/ng7hy26fcyawr365dnsngdrih3dzc449-nofill-vm-upstreamprs-after-debug.drv'...
+nofill-run: upstreamprs-after-debug zts block_cloning_clone_trunc_write,block_cloning_clone_concurrent_write,block_cloning_concurrent_write,block_cloning_free_while_syncing (4 cpus, 4G), log /tmp/zfsdev/runs/upstreamprs-after-debug-zts-20261211-224057.log
+[    0.606199] ACPI: IRQ 4 override to edge(!), high(!)
+[    6.951990] spl: loading out-of-tree module taints kernel.
+[    7.026195] zfs: module license 'CDDL' taints kernel.
+[    7.026204] Disabling lock debugging due to kernel taint
+[    7.026225] zfs: module license taints kernel.
+nofill-vm: kernel 7.3.8, zfs 2.4.99-1 srcversion 5077D002AB5F71FD68B8BC5, build upstreamprs-after-debug, cpus 4, mem 3909 MiB
+[DEFAULT]
+pre =
+quiet = False
+pre_user =
+user =
+post_user =
+timeout = 1800
+post =
+outputdir = /var/tmp/test_results
+
+[tests/functional/block_cloning]
+tests = ['block_cloning_clone_trunc_write', 'block_cloning_clone_concurrent_write', 'block_cloning_concurrent_write', 'block_cloning_free_while_syncing', ]
+pre = setup
+post = cleanup
+tags = ['functional']
+[2026-12-11T21:41:07.306984] Test: /nix/store/lmpyypzifjpi5k9p1xvfrfm5a2m6am2l-zfs-user-upstreamprs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/setup (run as root) [00:00] [PASS]
+[2026-12-11T21:41:53.385461] Test: /nix/store/lmpyypzifjpi5k9p1xvfrfm5a2m6am2l-zfs-user-upstreamprs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write (run as root) [00:46] [PASS]
+[2026-12-11T21:42:09.028638] Test: /nix/store/lmpyypzifjpi5k9p1xvfrfm5a2m6am2l-zfs-user-upstreamprs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_clone_concurrent_write (run as root) [00:15] [PASS]
+[2026-12-11T21:42:20.398442] Test: /nix/store/lmpyypzifjpi5k9p1xvfrfm5a2m6am2l-zfs-user-upstreamprs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_concurrent_write (run as root) [00:11] [PASS]
+[2026-12-11T21:43:16.139288] Test: /nix/store/lmpyypzifjpi5k9p1xvfrfm5a2m6am2l-zfs-user-upstreamprs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_free_while_syncing (run as root) [00:55] [PASS]
+[2026-12-11T21:43:16.227671] Test: /nix/store/lmpyypzifjpi5k9p1xvfrfm5a2m6am2l-zfs-user-upstreamprs-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/cleanup (run as root) [00:00] [PASS]
+
+Results Summary
+PASS	   6
+
+Running Time:	00:02:08
+Percent passed:	100.0%
+Log directory:	/var/tmp/test_results/20261211T214107
+--- /var/tmp/test_results/20261211T214107/output/block_cloning/block_cloning_clone_concurrent_write/stdout
+  pool: testpool
+  vdev: fefe56874a046f95
+iotype: all
+removed all registered handlers
+Added handler 54 with the following properties:
+  pool: testpool
+  vdev: fefe56874a046f95
+iotype: all
+removed all registered handlers
+Added handler 55 with the following properties:
+  pool: testpool
+  vdev: fefe56874a046f95
+iotype: all
+removed all registered handlers
+Added handler 56 with the following properties:
+  pool: testpool
+  vdev: fefe56874a046f95
+iotype: all
+removed all registered handlers
+Added handler 57 with the following properties:
+  pool: testpool
+  vdev: fefe56874a046f95
+iotype: all
+removed all registered handlers
+Added handler 58 with the following properties:
+  pool: testpool
+  vdev: fefe56874a046f95
+iotype: all
+removed all registered handlers
+Added handler 59 with the following properties:
+  pool: testpool
+  vdev: fefe56874a046f95
+iotype: all
+removed all registered handlers
+Added handler 60 with the following properties:
+  pool: testpool
+  vdev: fefe56874a046f95
+iotype: all
+removed all registered handlers
+
+Traversing all blocks to verify nothing leaked ...
+
+
+	No leaks (block sum matches space maps exactly)
+
+	bp count:                   225
+	ganged count:                 0
+	bp logical:            22755328      avg: 101134
+	bp physical:           13368320      avg:  59414     compression:   1.70
+	bp allocated:          13534720      avg:  60154     compression:   1.68
+	bp deduped:                   0    ref>1:      0   deduplication:   1.00
+	bp cloned:                    0    count:      0
+	Normal class:          13540864     used:  5.38%
+	Embedded log class              0     used:  -nan%
+
+	additional, non-pointer bps of type 0:         26
+	Dittoed blocks on same vdev: 97
+
+Concurrent writes into a block cloned in the same txg are safe
+NOTE: Performing local cleanup via log_onexit (cleanup)
+--- /var/tmp/test_results/20261211T214107/output/block_cloning/block_cloning_clone_trunc_write/stdout
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000217201 s, 37.7 MB/s
+removed all registered handlers
+NOTE: variant punch on /testpool/file.punch.2
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000173271 s, 47.3 MB/s
+Added handler 8 with the following properties:
+  pool: testpool
+  vdev: 4d1cf5c623c7ab04
+iotype: all
+		    cmp -s - /var/tmp/bclone_trunc_write/zero
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000173363 s, 47.3 MB/s
+removed all registered handlers
+NOTE: variant fullblock on /testpool/file.fullblock.2
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.000193418 s, 42.4 MB/s
+Added handler 9 with the following properties:
+  pool: testpool
+  vdev: 4d1cf5c623c7ab04
+iotype: all
+1+0 records in
+1+0 records out
+131072 bytes (131 kB, 128 KiB) copied, 0.00027416 s, 478 MB/s
+removed all registered handlers
+NOTE: variant clone_prev on /testpool/file.clone_prev.2
+Added handler 10 with the following properties:
+  pool: testpool
+  vdev: 4d1cf5c623c7ab04
+iotype: all
+1+0 records in
+1+0 records out
+8192 bytes (8.2 kB, 8.0 KiB) copied, 0.00018729 s, 43.7 MB/s
+removed all registered handlers
+
+Traversing all blocks to verify nothing leaked ...
+
+
+	No leaks (block sum matches space maps exactly)
+
+	bp count:                    67
+	ganged count:                 0
+	bp logical:             2387456      avg:  35633
+	bp physical:             196096      avg:   2926     compression:  12.17
+	bp allocated:            289280      avg:   4317     compression:   8.25
+	bp deduped:                   0    ref>1:      0   deduplication:   1.00
+	bp cloned:                    0    count:      0
+	Normal class:           2616832     used:  1.04%
+	Embedded log class              0     used:  -nan%
+
+	additional, non-pointer bps of type 0:         27
+	Dittoed blocks on same vdev: 38
+
+A cloned block freed in the same txg reads and writes correctly
+NOTE: Performing local cleanup via log_onexit (cleanup)
+--- /var/tmp/test_results/20261211T214107/output/block_cloning/block_cloning_concurrent_write/stdout
+Added handler 63 with the following properties:
+  pool: testpool
+  vdev: 30fc1fb8257d332b
+iotype: read
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;80423;20105;293;0;0;0.000000;0.000000;4;18859;1204.962741;3265.491267;1.000000%=9;5.000000%=23;10.000000%=27;20.000000%=30;30.000000%=31;40.000000%=33;50.000000%=35;60.000000%=39;70.000000%=63;80.000000%=284;90.000000%=4046;95.000000%=10944;99.000000%=12517;99.500000%=13172;99.900000%=15400;99.950000%=16187;99.990000%=18743;0%=0;0%=0;0%=0;4;18859;1205.080212;3265.531720;0;0;0.000000%;0.000000;0.000000;0.056410%;2.467917%;1924;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.00%;1.05%;1.19%;65.49%;3.45%;7.15%;5.43%;2.33%;1.66%;1.44%;0.80%;1.39%;8.62%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+removed all registered handlers
+NOTE: round 3 of 10 done
+Added handler 64 with the following properties:
+  pool: testpool
+  vdev: 30fc1fb8257d332b
+iotype: read
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;83560;20890;282;0;0;0.000000;0.000000;4;12677;1128.308601;3153.354674;1.000000%=7;5.000000%=17;10.000000%=23;20.000000%=28;30.000000%=30;40.000000%=31;50.000000%=33;60.000000%=37;70.000000%=113;80.000000%=284;90.000000%=1695;95.000000%=11075;99.000000%=11468;99.500000%=11730;99.900000%=11993;99.950000%=11993;99.990000%=12648;0%=0;0%=0;0%=0;4;12677;1128.413890;3153.391505;0;0;0.000000%;0.000000;0.000000;0.060250%;2.244314%;2003;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.00%;2.68%;3.26%;61.11%;2.41%;8.64%;7.71%;1.80%;1.36%;1.21%;0.48%;0.56%;8.79%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+removed all registered handlers
+NOTE: round 4 of 10 done
+Added handler 65 with the following properties:
+  pool: testpool
+  vdev: 30fc1fb8257d332b
+iotype: read
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;78285;19571;301;0;0;0.000000;0.000000;3;38614;1275.103956;3574.979182;1.000000%=7;5.000000%=19;10.000000%=22;20.000000%=27;30.000000%=29;40.000000%=31;50.000000%=35;60.000000%=39;70.000000%=57;80.000000%=226;90.000000%=5341;95.000000%=11075;99.000000%=11993;99.500000%=12910;99.900000%=33816;99.950000%=35913;99.990000%=38535;0%=0;0%=0;0%=0;3;38614;1275.211757;3575.007742;0;0;0.000000%;0.000000;0.000000;0.039984%;2.625616%;1780;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.17%;1.63%;3.60%;62.43%;4.53%;8.73%;4.92%;0.90%;0.56%;1.14%;0.93%;1.29%;8.95%;0.22%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+removed all registered handlers
+NOTE: round 5 of 10 done
+Added handler 66 with the following properties:
+  pool: testpool
+  vdev: 30fc1fb8257d332b
+iotype: read
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;82391;20597;286;0;0;0.000000;0.000000;5;24193;1195.364666;3317.414562;1.000000%=9;5.000000%=21;10.000000%=25;20.000000%=28;30.000000%=30;40.000000%=32;50.000000%=34;60.000000%=38;70.000000%=73;80.000000%=382;90.000000%=2088;95.000000%=11075;99.000000%=12124;99.500000%=13697;99.900000%=20316;99.950000%=21889;99.990000%=24248;0%=0;0%=0;0%=0;5;24194;1195.492618;3317.440411;0;0;0.000000%;0.000000;0.000000;0.127732%;2.355947%;1917;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.00%;1.05%;1.85%;64.35%;3.73%;5.55%;6.14%;3.77%;1.88%;1.58%;0.66%;0.65%;8.67%;0.10%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+removed all registered handlers
+NOTE: round 6 of 10 done
+Added handler 67 with the following properties:
+  pool: testpool
+  vdev: 30fc1fb8257d332b
+iotype: read
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;77768;19442;303;0;0;0.000000;0.000000;4;18188;1274.446341;3305.129711;1.000000%=6;5.000000%=20;10.000000%=24;20.000000%=27;30.000000%=30;40.000000%=34;50.000000%=37;60.000000%=42;70.000000%=78;80.000000%=342;90.000000%=4423;95.000000%=11206;99.000000%=11862;99.500000%=12648;99.900000%=16449;99.950000%=17956;99.990000%=18219;0%=0;0%=0;0%=0;4;18188;1274.576698;3305.169209;0;0;0.000000%;0.000000;0.000000;0.186617%;2.399360%;2026;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.00%;2.24%;2.75%;59.97%;5.67%;5.16%;6.01%;1.49%;1.31%;3.28%;1.94%;1.21%;8.98%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+removed all registered handlers
+NOTE: round 7 of 10 done
+Added handler 68 with the following properties:
+  pool: testpool
+  vdev: 30fc1fb8257d332b
+iotype: read
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;75768;18942;311;0;0;0.000000;0.000000;4;39888;1307.714198;3568.037334;1.000000%=12;5.000000%=24;10.000000%=26;20.000000%=28;30.000000%=30;40.000000%=34;50.000000%=39;60.000000%=45;70.000000%=55;80.000000%=140;90.000000%=5275;95.000000%=11337;99.000000%=13172;99.500000%=13828;99.900000%=22675;99.950000%=26345;99.990000%=40108;0%=0;0%=0;0%=0;4;39889;1307.903111;3568.101970;0;0;0.000000%;0.000000;0.000000;0.142746%;3.088502%;1525;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.00%;0.71%;1.99%;62.74%;13.44%;3.12%;2.46%;1.27%;1.00%;1.56%;1.15%;1.32%;9.08%;0.14%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+removed all registered handlers
+NOTE: round 8 of 10 done
+Added handler 69 with the following properties:
+  pool: testpool
+  vdev: 30fc1fb8257d332b
+iotype: read
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;83560;20890;282;0;0;0.000000;0.000000;5;24271;1162.485498;3303.931254;1.000000%=18;5.000000%=23;10.000000%=26;20.000000%=29;30.000000%=31;40.000000%=33;50.000000%=35;60.000000%=39;70.000000%=51;80.000000%=240;90.000000%=1613;95.000000%=11075;99.000000%=12124;99.500000%=12255;99.900000%=19267;99.950000%=21364;99.990000%=24248;0%=0;0%=0;0%=0;5;24271;1162.626002;3303.978342;0;0;0.000000%;0.000000;0.000000;0.073142%;2.457578%;1996;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.00%;0.80%;0.48%;67.99%;4.28%;7.16%;6.23%;1.51%;1.27%;0.42%;0.25%;0.61%;8.93%;0.07%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+removed all registered handlers
+NOTE: round 9 of 10 done
+Added handler 70 with the following properties:
+  pool: testpool
+  vdev: 30fc1fb8257d332b
+iotype: read
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;85687;21421;275;0;0;0.000000;0.000000;4;15829;1185.674564;3223.057960;1.000000%=5;5.000000%=18;10.000000%=19;20.000000%=21;30.000000%=29;40.000000%=37;50.000000%=43;60.000000%=50;70.000000%=91;80.000000%=317;90.000000%=2768;95.000000%=10944;99.000000%=11468;99.500000%=11730;99.900000%=14221;99.950000%=15400;99.990000%=15794;0%=0;0%=0;0%=0;4;15829;1185.797840;3223.080100;0;0;0.000000%;0.000000;0.000000;0.100272%;2.363558%;1969;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.00%;3.55%;6.89%;48.63%;11.31%;6.72%;6.79%;2.16%;1.56%;2.29%;0.32%;0.59%;9.18%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+removed all registered handlers
+NOTE: round 10 of 10 done
+3;fio-3.42;clone-write;0;0;0;0;0;0;0;0;0.000000;0.000000;0;0;0.000000;0.000000;1.000000%=0;5.000000%=0;10.000000%=0;20.000000%=0;30.000000%=0;40.000000%=0;50.000000%=0;60.000000%=0;70.000000%=0;80.000000%=0;90.000000%=0;95.000000%=0;99.000000%=0;99.500000%=0;99.900000%=0;99.950000%=0;99.990000%=0;0%=0;0%=0;0%=0;0;0;0.000000;0.000000;0;0;0.000000%;0.000000;0.000000;23564;258945;64736;91;0;0;0.000000;0.000000;4;20585;148.106675;924.716603;1.000000%=5;5.000000%=12;10.000000%=21;20.000000%=24;30.000000%=26;40.000000%=27;50.000000%=28;60.000000%=30;70.000000%=32;80.000000%=34;90.000000%=40;95.000000%=51;99.000000%=4358;99.500000%=7307;99.900000%=13565;99.950000%=15269;99.990000%=20578;0%=0;0%=0;0%=0;4;20585;148.731583;925.587583;0;0;0.000000%;0.000000;0.000000;0.000000%;17.531719%;244;0;0;100.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.0%;0.00%;0.00%;4.65%;2.90%;87.05%;2.22%;0.34%;0.15%;0.12%;0.12%;0.48%;0.88%;0.85%;0.22%;0.02%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%;0.00%
+Concurrent writes into blocks cloned in the same txg are consistent
+NOTE: Performing local cleanup via log_onexit (cleanup)
+60
+--- /var/tmp/test_results/20261211T214107/output/block_cloning/block_cloning_free_while_syncing/stdout
+ASSERTION: A cloned block freed while its previous write syncs reads as a hole
+Added handler 71 with the following properties:
+  pool: testpool
+  vdev: e274a84414f4f713
+iotype: write
+Added handler 72 with the following properties:
+  pool: testpool
+  vdev: e8a3ece21ab0b5d8
+iotype: write
+Added handler 73 with the following properties:
+  pool: testpool
+  vdev: 6e7582c152119714
+iotype: write
+removed all registered handlers
+Added handler 74 with the following properties:
+  pool: testpool
+  vdev: e274a84414f4f713
+iotype: write
+Added handler 75 with the following properties:
+  pool: testpool
+  vdev: e8a3ece21ab0b5d8
+iotype: write
+Added handler 76 with the following properties:
+  pool: testpool
+  vdev: 6e7582c152119714
+iotype: write
+removed all registered handlers
+Added handler 77 with the following properties:
+  pool: testpool
+  vdev: e274a84414f4f713
+iotype: write
+Added handler 78 with the following properties:
+  pool: testpool
+  vdev: e8a3ece21ab0b5d8
+iotype: write
+Added handler 79 with the following properties:
+  pool: testpool
+  vdev: 6e7582c152119714
+iotype: write
+removed all registered handlers
+A cloned block freed while its previous write syncs reads as a hole
+NOTE: Performing local cleanup via log_onexit (cleanup)
+--- /var/tmp/test_results/20261211T214107/output/block_cloning/cleanup/stdout
+1
+1
+--- /var/tmp/test_results/20261211T214107/output/block_cloning/setup/stdout
+1
+1
+nofill-zts: PASS (block_cloning_clone_trunc_write block_cloning_clone_concurrent_write block_cloning_concurrent_write block_cloning_free_while_syncing)
+nofill-vm: zts exited with 0
+nofill-vm: power off: done
+[  137.609109] sysrq: Power Off
+[  137.610052] reboot: Power down
+nofill-run: upstreamprs-after-debug zts: PASS

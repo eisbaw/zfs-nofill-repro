@@ -1,0 +1,108 @@
+build-exit=0
+== m-before-tw exit=1
+[2026-12-12T09:23:47.022480] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:01] [FAIL]
+dd: error writing '/testpool/file.trunc128k.1': Input/output error
+nofill-run: master-before zts: FAIL
+== m-before-cw exit=1
+[   16.675702] list_add double add: new=ffff8e6d82d21380, prev=ffff8e6d82d21380, next=ffff8e6dbfec0280.
+[   16.675804] kernel BUG at lib/list_debug.c:35!
+[   16.687460] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[   16.751109] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[   16.675702] list_add double add: new=ffff8e6d82d21380, prev=ffff8e6d82d21380, next=ffff8e6dbfec0280.
+[   16.675804] kernel BUG at lib/list_debug.c:35!
+[   16.687460] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+nofill-run: master-before zts: FAIL (kernel)
+== h13-before exit=0
+[2026-12-12T09:24:36.606792] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:06] [PASS]
+NOTE: runs for 2 that exercised the sequence: fullblock:2 clone_prev:2
+nofill-run: h13-before zts: PASS
+== m-after-1 exit=0
+[2026-12-12T09:25:48.473936] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:49] [PASS]
+[2026-12-12T09:26:05.529418] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:17] [PASS]
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: master-after zts: PASS
+== m-after-debug-1 exit=0
+[2026-12-12T09:27:24.873081] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:48] [PASS]
+[2026-12-12T09:27:41.932670] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:17] [PASS]
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: master-after-debug zts: PASS
+== m-after-2 exit=0
+[2026-12-12T09:28:55.072569] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:49] [PASS]
+[2026-12-12T09:29:11.461707] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:16] [PASS]
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: master-after zts: PASS
+== m-after-debug-2 exit=0
+[2026-12-12T09:30:19.329950] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:47] [PASS]
+[2026-12-12T09:30:33.888281] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:14] [PASS]
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: master-after-debug zts: PASS
+== m-after-3 exit=0
+[2026-12-12T09:31:36.224079] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:47] [PASS]
+[2026-12-12T09:31:49.854503] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:13] [PASS]
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: master-after zts: PASS
+== m-after-debug-3 exit=0
+[2026-12-12T09:33:13.776451] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:44] [PASS]
+[2026-12-12T09:33:24.378794] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:10] [PASS]
+NOTE: txg 39 C, open txg 40 -> 42 after the write, repeating
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: master-after-debug zts: PASS
+== z-before-tw exit=1
+[2026-12-12T09:33:56.565485] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:01] [FAIL]
+dd: error writing '/testpool/file.trunc128k.1': Input/output error
+nofill-run: zfs24-before zts: FAIL
+== z-before-cw exit=1
+[    8.246561] list_add double add: new=ffff8a507fe582f0, prev=ffff8a507fe582f0, next=ffff8a50819a69d0.
+[    8.246636] kernel BUG at lib/list_debug.c:35!
+[    8.254543] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[    8.271730] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[    8.246561] list_add double add: new=ffff8a507fe582f0, prev=ffff8a507fe582f0, next=ffff8a50819a69d0.
+[    8.246636] kernel BUG at lib/list_debug.c:35!
+[    8.254543] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+nofill-run: zfs24-before zts: FAIL (kernel)
+== z-after-1 exit=0
+[2026-12-12T09:35:17.014029] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:44] [PASS]
+[2026-12-12T09:35:29.312098] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:12] [PASS]
+NOTE: txg 39 C, open txg 40 -> 42 after the write, repeating
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: zfs24-after zts: PASS
+== z-after-debug-1 exit=0
+[2026-12-12T09:36:49.650691] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:43] [PASS]
+[2026-12-12T09:37:00.025606] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:10] [PASS]
+NOTE: txg 39 C, open txg 40 -> 42 after the write, repeating
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: zfs24-after-debug zts: PASS
+== z-after-2 exit=0
+[2026-12-12T09:37:58.006050] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:48] [PASS]
+[2026-12-12T09:38:10.684157] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:12] [PASS]
+NOTE: txg 39 C, open txg 40 -> 42 after the write, repeating
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: zfs24-after zts: PASS
+== z-after-debug-2 exit=0
+[2026-12-12T09:39:08.675618] Test: block_cloning/block_cloning_clone_trunc_write (run as root) [00:44] [PASS]
+[2026-12-12T09:39:18.691300] Test: block_cloning/block_cloning_concurrent_write (run as root) [00:10] [PASS]
+NOTE: txg 39 C, open txg 40 -> 42 after the write, repeating
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+nofill-run: zfs24-after-debug zts: PASS
+== m-repro-before exit=1
+nofill-repro: r1-trunc131072: FAIL (truncate to 131072): write at 128K: pwrite: Input/output error
+nofill-repro: r1-trunc0: FAIL (truncate to 0): write at 128K: pwrite: Input/output error
+nofill-repro: r2-trunc131072: FAIL (truncate to 131072): write at 128K: pwrite: Input/output error
+nofill-repro: r2-trunc0: FAIL (truncate to 0): write at 128K: pwrite: Input/output error
+nofill-repro: r3-trunc131072: FAIL (truncate to 131072): write at 128K: pwrite: Input/output error
+nofill-repro: r3-trunc0: FAIL (truncate to 0): write at 128K: pwrite: Input/output error
+nofill-run: master-before repro: FAIL
+== m-repro-after exit=0
+nofill-run: master-after repro: PASS
+== z-repro-before exit=1
+nofill-repro: r1-trunc131072: FAIL (truncate to 131072): write at 128K: pwrite: Input/output error
+[   10.191114] usercopy: Kernel memory overwrite attempt detected to null address (offset 0, size 4096)!
+[   10.191185] kernel BUG at mm/usercopy.c:102!
+[   10.200511] RIP: 0010:usercopy_abort+0x7b/0x7d
+[   10.246800] RIP: 0010:usercopy_abort+0x7b/0x7d
+[   10.191114] usercopy: Kernel memory overwrite attempt detected to null address (offset 0, size 4096)!
+[   10.191185] kernel BUG at mm/usercopy.c:102!
+[   10.200511] RIP: 0010:usercopy_abort+0x7b/0x7d
+== z-repro-after exit=0
+nofill-run: zfs24-after repro: PASS
+ALL-DONE

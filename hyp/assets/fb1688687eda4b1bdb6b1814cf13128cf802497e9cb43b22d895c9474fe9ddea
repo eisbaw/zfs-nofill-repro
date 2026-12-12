@@ -1,0 +1,136 @@
+nofill-run: master-before zts  (4 cpus, 4G), log /tmp/zfsdev/runs/master-before-zts-20261211-213442.log
+[    1.260516] ACPI: IRQ 4 override to edge(!), high(!)
+[    8.598070] spl: loading out-of-tree module taints kernel.
+[    8.717024] zfs: module license 'CDDL' taints kernel.
+[    8.717034] Disabling lock debugging due to kernel taint
+[    8.717059] zfs: module license taints kernel.
+nofill-vm: kernel 7.3.8, zfs 2.4.99-1 srcversion 1171E573221627CD2003485, build master-before, cpus 4, mem 3909 MiB
+[DEFAULT]
+pre =
+quiet = False
+pre_user =
+user =
+post_user =
+timeout = 1800
+post =
+outputdir = /var/tmp/test_results
+
+[tests/functional/block_cloning]
+tests = ['block_cloning_clone_trunc_write', 'block_cloning_clone_concurrent_write', ]
+pre = setup
+post = cleanup
+tags = ['functional']
+[2026-12-11T20:34:57.646331] Test: /nix/store/6xayjbmm24a6bmk9nbrp8xj62i1lcq0a-zfs-user-master-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/setup (run as root) [00:00] [PASS]
+[2026-12-11T20:34:59.141181] Test: /nix/store/6xayjbmm24a6bmk9nbrp8xj62i1lcq0a-zfs-user-master-7.3.8/share/zfs/zfs-tests/tests/functional/block_cloning/block_cloning_clone_trunc_write (run as root) [00:01] [FAIL]
+[   12.416161] list_add double add: new=ffff8bc0fc177080, prev=ffff8bc0fc177080, next=ffff8bc0fae89600.
+[   12.416244] ------------[ cut here ]------------
+[   12.416249] kernel BUG at lib/list_debug.c:35!
+[   12.416265] Oops: invalid opcode: 0000 [#1] SMP NOPTI
+[   12.420340] CPU: 0 UID: 0 PID: 435 Comm: dd Tainted: P           OE       7.3.8 #1-NixOS PREEMPT(lazy) 
+[   12.421922] Tainted: [P]=PROPRIETARY_MODULE, [O]=OOT_MODULE, [E]=UNSIGNED_MODULE
+[   12.423010] Hardware name: QEMU Standard PC (Q35 + ICH9, 2009), BIOS rel-1.17.0-0-gb52ca86e094d-prebuilt.qemu.org 04/01/2014
+[   12.424725] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[   12.425577] Code: 35 85 e8 33 b4 fd ff 90 0f 0b 48 39 f7 74 05 48 39 d7 75 18 48 89 fe 48 89 e9 48 89 da 48 c7 c7 00 24 35 85 e8 11 b4 fd ff 90 <0f> 0b b0 01 5b 5d c3 cc cc cc cc 0f 1f 44 00 00 90 90 90 90 90 90
+[   12.428526] RSP: 0018:ffffd1eac1d6f6c8 EFLAGS: 00010246
+[   12.429461] RAX: 0000000000000058 RBX: ffff8bc0fc177080 RCX: 0000000000000000
+[   12.430703] RDX: 0000000000000000 RSI: ffffffff86d10ac0 RDI: 0000000000000001
+[   12.431962] RBP: ffff8bc0fae89600 R08: 0000000000000000 R09: ffffffff85c5e380
+[   12.433226] R10: ffffd1eac1d6f4b8 R11: ffffd1eac1d6f4b0 R12: ffff8bc0c25c3818
+[   12.434509] R13: ffff8bc0fd776d80 R14: ffff8bc0c25c3760 R15: ffff8bc0fae89500
+[   12.435833] FS:  00007fad236e0340(0000) GS:ffff8bc1b4f0e000(0000) knlGS:0000000000000000
+[   12.437347] CS:  0010 DS: 0000 ES: 0000 CR0: 0000000080050033
+[   12.438479] CR2: 000056440b782000 CR3: 0000000111086001 CR4: 0000000000f70ef0
+[   12.439813] PKRU: 55555554
+[   12.440341] Call Trace:
+[   12.440845]  <TASK>
+[   12.441304]  dbuf_dirty.cold+0xf/0x37 [zfs]
+[   12.442536]  dmu_write_uio_dnode+0xe1/0x380 [zfs]
+[   12.443700]  zfs_write+0x62c/0xea0 [zfs]
+[   12.444637]  zpl_iter_write+0x18b/0x250 [zfs]
+[   12.445586]  vfs_write+0x284/0x570
+[   12.446233]  ksys_write+0x7b/0x110
+[   12.446843]  do_syscall_64+0x11a/0x5f0
+[   12.447524]  ? _copy_to_iter+0x81/0x820
+[   12.448226]  ? current_time+0x3e/0x110
+[   12.448901]  ? atime_needs_update+0xa2/0x140
+[   12.449672]  ? touch_atime+0x2c/0x1b0
+[   12.450314]  ? shmem_file_read_iter+0x2b9/0x390
+[   12.451094]  ? security_file_permission+0x48/0xd0
+[   12.451922]  ? vfs_read+0x350/0x4a0
+[   12.452553]  ? ksys_read+0x7b/0x110
+[   12.453155]  ? do_syscall_64+0x159/0x5f0
+[   12.453808]  ? __handle_mm_fault+0xba3/0xfb0
+[   12.454543]  ? count_memcg_events+0xc7/0x180
+[   12.455248]  ? handle_mm_fault+0x1b5/0x2f0
+[   12.455912]  ? do_user_addr_fault+0x235/0x760
+[   12.456654]  ? irqentry_exit+0x4b/0x6a0
+[   12.457292]  ? do_syscall_64+0x90/0x5f0
+[   12.457884]  entry_SYSCALL_64_after_hwframe+0x77/0x7f
+[   12.458681] RIP: 0033:0x7fad237fe0c0
+[   12.459261] Code: 89 d0 31 d2 31 c9 31 f6 31 ff 45 31 c0 45 31 c9 45 31 d2 45 31 db c3 0f 1f 00 45 31 c9 45 31 c0 45 31 d2 b8 01 00 00 00 0f 05 <48> 89 c2 48 3d 00 f0 ff ff 77 1d c9 48 89 d0 31 d2 31 c9 31 f6 31
+[   12.462086] RSP: 002b:00007ffdd4873190 EFLAGS: 00000246 ORIG_RAX: 0000000000000001
+[   12.463342] RAX: ffffffffffffffda RBX: 0000000000000000 RCX: 00007fad237fe0c0
+[   12.464498] RDX: 0000000000002000 RSI: 000056440b781000 RDI: 0000000000000001
+[   12.465618] RBP: 00007ffdd48731a0 R08: 0000000000000000 R09: 0000000000000000
+[   12.466721] R10: 0000000000000000 R11: 0000000000000246 R12: 0000000000002000
+[   12.467829] R13: 000056440b781000 R14: 000056440b782fff R15: 0000000000000200
+[   12.468930]  </TASK>
+[   12.469301] Modules linked in: zfs(POE) spl(OE) virtio_blk(E) virtio_pci(E) virtio(E) virtio_ring(E) virtio_pci_legacy_dev(E) virtio_pci_modern_dev(E)
+[   12.471462] ---[ end trace 0000000000000000 ]---
+[   12.472229] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[   12.472241] Code: 35 85 e8 33 b4 fd ff 90 0f 0b 48 39 f7 74 05 48 39 d7 75 18 48 89 fe 48 89 e9 48 89 da 48 c7 c7 00 24 35 85 e8 11 b4 fd ff 90 <0f> 0b b0 01 5b 5d c3 cc cc cc cc 0f 1f 44 00 00 90 90 90 90 90 90
+[   12.472242] RSP: 0018:ffffd1eac1d6f6c8 EFLAGS: 00010246
+[   12.472245] RAX: 0000000000000058 RBX: ffff8bc0fc177080 RCX: 0000000000000000
+[   12.472246] RDX: 0000000000000000 RSI: ffffffff86d10ac0 RDI: 0000000000000001
+[   12.472246] RBP: ffff8bc0fae89600 R08: 0000000000000000 R09: ffffffff85c5e380
+[   12.472247] R10: ffffd1eac1d6f4b8 R11: ffffd1eac1d6f4b0 R12: ffff8bc0c25c3818
+[   12.472248] R13: ffff8bc0fd776d80 R14: ffff8bc0c25c3760 R15: ffff8bc0fae89500
+[   12.472249] FS:  00007fad236e0340(0000) GS:ffff8bc1b4f0e000(0000) knlGS:0000000000000000
+[   12.472250] CS:  0010 DS: 0000 ES: 0000 CR0: 0000000080050033
+[   12.472251] CR2: 000056440b782000 CR3: 0000000111086001 CR4: 0000000000f70ef0
+[   12.472255] PKRU: 55555554
+[   12.472257] Kernel panic - not syncing: Fatal exception
+[   12.488364] Kernel Offset: 0x2800000 from 0xffffffff81000000 (relocation range: 0xffffffff80000000-0xffffffffbfffffff)
+nofill-run: kernel failure, excerpt:
+[   12.416161] list_add double add: new=ffff8bc0fc177080, prev=ffff8bc0fc177080, next=ffff8bc0fae89600.
+[   12.416244] ------------[ cut here ]------------
+[   12.416249] kernel BUG at lib/list_debug.c:35!
+[   12.416265] Oops: invalid opcode: 0000 [#1] SMP NOPTI
+[   12.420340] CPU: 0 UID: 0 PID: 435 Comm: dd Tainted: P           OE       7.3.8 #1-NixOS PREEMPT(lazy) 
+[   12.421922] Tainted: [P]=PROPRIETARY_MODULE, [O]=OOT_MODULE, [E]=UNSIGNED_MODULE
+[   12.423010] Hardware name: QEMU Standard PC (Q35 + ICH9, 2009), BIOS rel-1.17.0-0-gb52ca86e094d-prebuilt.qemu.org 04/01/2014
+[   12.424725] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[   12.425577] Code: 35 85 e8 33 b4 fd ff 90 0f 0b 48 39 f7 74 05 48 39 d7 75 18 48 89 fe 48 89 e9 48 89 da 48 c7 c7 00 24 35 85 e8 11 b4 fd ff 90 <0f> 0b b0 01 5b 5d c3 cc cc cc cc 0f 1f 44 00 00 90 90 90 90 90 90
+[   12.428526] RSP: 0018:ffffd1eac1d6f6c8 EFLAGS: 00010246
+[   12.429461] RAX: 0000000000000058 RBX: ffff8bc0fc177080 RCX: 0000000000000000
+[   12.430703] RDX: 0000000000000000 RSI: ffffffff86d10ac0 RDI: 0000000000000001
+[   12.431962] RBP: ffff8bc0fae89600 R08: 0000000000000000 R09: ffffffff85c5e380
+[   12.433226] R10: ffffd1eac1d6f4b8 R11: ffffd1eac1d6f4b0 R12: ffff8bc0c25c3818
+[   12.434509] R13: ffff8bc0fd776d80 R14: ffff8bc0c25c3760 R15: ffff8bc0fae89500
+[   12.435833] FS:  00007fad236e0340(0000) GS:ffff8bc1b4f0e000(0000) knlGS:0000000000000000
+[   12.437347] CS:  0010 DS: 0000 ES: 0000 CR0: 0000000080050033
+[   12.438479] CR2: 000056440b782000 CR3: 0000000111086001 CR4: 0000000000f70ef0
+[   12.439813] PKRU: 55555554
+[   12.440341] Call Trace:
+[   12.440845]  <TASK>
+[   12.441304]  dbuf_dirty.cold+0xf/0x37 [zfs]
+[   12.442536]  dmu_write_uio_dnode+0xe1/0x380 [zfs]
+[   12.443700]  zfs_write+0x62c/0xea0 [zfs]
+[   12.444637]  zpl_iter_write+0x18b/0x250 [zfs]
+[   12.445586]  vfs_write+0x284/0x570
+[   12.446233]  ksys_write+0x7b/0x110
+[   12.446843]  do_syscall_64+0x11a/0x5f0
+[   12.447524]  ? _copy_to_iter+0x81/0x820
+[   12.448226]  ? current_time+0x3e/0x110
+[   12.448901]  ? atime_needs_update+0xa2/0x140
+[   12.449672]  ? touch_atime+0x2c/0x1b0
+[   12.450314]  ? shmem_file_read_iter+0x2b9/0x390
+[   12.451094]  ? security_file_permission+0x48/0xd0
+[   12.451922]  ? vfs_read+0x350/0x4a0
+[   12.452553]  ? ksys_read+0x7b/0x110
+[   12.453155]  ? do_syscall_64+0x159/0x5f0
+[   12.453808]  ? __handle_mm_fault+0xba3/0xfb0
+[   12.454543]  ? count_memcg_events+0xc7/0x180
+[   12.455248]  ? handle_mm_fault+0x1b5/0x2f0
+[   12.455912]  ? do_user_addr_fault+0x235/0x760
+nofill-run: master-before zts: FAIL (kernel)
