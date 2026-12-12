@@ -5,10 +5,11 @@ A reproducer and a fix for two OpenZFS bugs around block cloning
 truncated at the same time:
 
 1. **A cloned block freed in the same txg leaves its dbuf `DB_NOFILL`.**
-   The next partial write into the block fails with `EIO`, or, after a
-   truncate to 0, copies user data to a NULL kernel address. On Linux with
-   `CONFIG_HARDENED_USERCOPY` (most distribution kernels) that is a kernel
-   BUG: `usercopy: Kernel memory overwrite attempt detected to null address`.
+   The next read or partial write of the block fails with `EIO`. On
+   zfs-2.4, after a truncate to 0, the write copies user data to a NULL
+   kernel address instead; on Linux with `CONFIG_HARDENED_USERCOPY` (most
+   distribution kernels) that is a kernel BUG: `usercopy: Kernel memory
+   overwrite attempt detected to null address`.
 2. **Two writers of one freshly cloned block** can link one dirty record
    twice into the parent's list: `list_add double add`, a kernel BUG with
    `CONFIG_LIST_HARDENED` + `CONFIG_BUG_ON_DATA_CORRUPTION` (the test
@@ -23,8 +24,7 @@ nixpkgs kernel and upstream OpenZFS (master, zfs-2.4-release), each
 unpatched ("before") and with the patches in `patches/` ("after"): this
 repo's fix for bug 1, and for bug 2 the fix of open upstream PR
 [#19813](https://github.com/openzfs/zfs/pull/19813) by Will Rouesnel
-(issue [#19739](https://github.com/openzfs/zfs/issues/19739)), which
-replaced this repo's own bug-2 patch (see [Bug 2](#bug-2-two-writers-of-a-cloned-block)).
+(issue [#19739](https://github.com/openzfs/zfs/issues/19739)).
 
 ![The two bugs: a clone then a truncate leaves a buffer without data; two writers of a cloned block link one record twice](doc/bugs.svg)
 
@@ -59,37 +59,25 @@ not fix the code. Or build with the patches in `patches/`.
 
 Linux 7.3.8 from nixpkgs (`CONFIG_HARDENED_USERCOPY=y`,
 `CONFIG_LIST_HARDENED=y`, `CONFIG_BUG_ON_DATA_CORRUPTION=y`), 4 vCPUs,
-4 GiB, OpenZFS built from the pinned commits (master `bab43fb1`,
+4 GiB, OpenZFS built from the pinned commits (master `47e36ce1`,
 zfs-2.4.5); "after" = the three patches in `patches/`, "after-debug" the
-same with `--enable-debug` (ZFS assertions on, including the new one in
-`dbuf_free_range()`).
+same with `--enable-debug` (ZFS assertions on).
 
-| run | zfs-2.4.5 before | after, after-debug | master before | after, after-debug |
-|---|---|---|---|---|
-| `repro -c -n 3` | FAIL: EIO, then usercopy BUG on the first truncate-to-0 round | PASS | FAIL: EIO in all 6 rounds, truncate to 128K and to 0 | PASS |
-| `zts block_cloning_clone_trunc_write` | FAIL (EIO) | PASS 2/2 each | FAIL (EIO) | PASS 3/3 each |
-| `zts block_cloning_concurrent_write` (PR #19813) | `list_add double add` BUG | PASS 2/2 each | `list_add double add` BUG | PASS 3/3 each |
-| `zts tags` (10 groups, below) | | | | after-debug: PASS, 160 tests, 2 skipped (io_uring, libaio) |
+| run | master before | master after, after-debug |
+|---|---|---|
+| `repro -c -n 3` | FAIL: EIO in all 6 rounds, truncate to 128K and to 0 | PASS |
+| `zts block_cloning_clone_trunc_write` | FAIL (EIO) | PASS each |
+| the same, its truncate-to-0 and its punch variant each run alone | FAIL each | |
+| the same, with patch 0001 alone (no #19813) | | PASS each |
+| `zts block_cloning_concurrent_write` (PR #19813) | not yet run (zfs-2.4.5: `list_add double add` BUG) | PASS each |
 
-The `zts tags` run covers the official runfiles' groups block_cloning,
-bclone, cp_files, direct, truncate, mmap, fallocate, io, dedup and arc.
-`scripts/zloop.sh` (ztest with the patched libzpool, debug) ran 1 h with
-OpenZFS CI's options: 0 crashes. `make checkstyle` and the commit checks
-pass on each patch, and each builds on its own.
+On master the truncate-to-0 case ends in EIO rather than the NULL copy
+of zfs-2.4; where master returns that EIO was not traced. It is the same
+bug (a NOFILL dbuf without its clone record), and the patch fixes both.
 
-Results of the first version of the patches (this repo's own bug-2
-patch, and a bug-1 patch that converted every NOFILL dbuf in a freed
-range), on master `d77312f9`; not re-run with the current patches:
-
-| run | zfs-2.4.5 before | after | master before | after |
-|---|---|---|---|---|
-| `stress clone` | usercopy BUG (sed) about 1 s into the run | PASS, 3600 s (700k clones, 68k sed runs) | sed EIO after 6 s | PASS, 3600 s (684k clones, 67k sed runs) |
-| `stress copyrange` | sed EIO after 21 s | PASS, 3600 s (572k copies, 52k sed runs) | sed EIO after 16 s | PASS, 3600 s (527k copies, 50k sed runs) |
-
-On master the truncate-to-0 case ends in EIO instead of the NULL copy:
-master's write path differs from 2.4 here and this was not traced
-further. The EIO itself is the same bug (a NOFILL dbuf without its clone
-record), and the patch fixes both.
+Not yet run with these patches: the ZTS groups below on a debug build,
+zfs-2.4 (before and after), the stress runs and `scripts/zloop.sh`.
+`make checkstyle` and `scripts/commitcheck.sh` pass on patch 0001.
 
 `block_cloning_clone_trunc_write` fails deterministically without the
 fix. Each of its runs counts only if the txgs lined up (txg N-1 still
@@ -97,12 +85,11 @@ syncing after the write in txg N, the clone, free and write all in txg
 N); others are repeated, and the test logs how many runs it needed:
 
 ```
-NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2
+NOTE: runs for 2 that exercised the sequence: trunc128k:2 trunc0:2 punch:3 fullblock:2 clone_prev:2 clone_both:2
 ```
 
-Its `fullblock` and `clone_prev` variants pass without the fix too
-(checked on stock master): they cover the neighbouring paths. Without
-the fix:
+Its `fullblock`, `clone_prev` and `clone_both` variants pass without the
+fix too: they cover the neighbouring paths. Without the fix:
 
 ```
 dd: error writing '/testpool/file.trunc128k.1': Input/output error
@@ -147,31 +134,25 @@ The same from the stress run (`stress 1800 clone`, zfs-2.4 before):
 [    6.249309]  ksys_write+0x7b/0x110
 ```
 
-Bug 2 (ZTS `block_cloning_clone_concurrent_write` of this repo's first
-patch series, zfs-2.4 before; PR #19813's `block_cloning_concurrent_write`
-fails the same way):
+Bug 2 (PR #19813's `block_cloning_concurrent_write`, zfs-2.4 before):
 
 ```
-[    6.968743] list_add double add: new=ffff88b139f805e0, prev=ffff88b139f805e0, next=ffff88b13afd3708.
-[    6.968812] kernel BUG at lib/list_debug.c:35!
-[    6.978941] CPU: 0 UID: 0 PID: 440 Comm: dd Tainted: P           OE       7.3.8 #1-NixOS PREEMPT(lazy)
-[    6.990621] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
-[    7.028568] Call Trace:
-[    7.030539]  dbuf_dirty.cold+0xf/0x37 [zfs]
-[    7.032704]  dmu_write_uio_dnode+0xe1/0x380 [zfs]
-[    7.035143]  zfs_write+0x5ac/0xe10 [zfs]
+[    8.829098] list_add double add: new=ffff8e6642718eb0, prev=ffff8e6642718eb0, next=ffff8e667f74f9f8.
+[    8.829148] kernel BUG at lib/list_debug.c:35!
+[    8.830257] CPU: 2 UID: 0 PID: 465 Comm: fio Tainted: P           OE       7.3.8 #1-NixOS PREEMPT(lazy)
+[    8.831419] RIP: 0010:__list_add_valid_or_report+0xa0/0xb0
+[    8.839859] Call Trace:
+[    8.840624]  dbuf_dirty.cold+0xf/0x37 [zfs]
+[    8.841629]  dmu_write_uio_dnode+0xe1/0x380 [zfs]
+[    8.842506]  zfs_write+0x5ac/0xe10 [zfs]
 ```
-
-The stress mixes stop at the first failed sed, so "before" times are the
-time to the first EIO (or the kernel BUG, whichever comes first).
 
 
 ## Affected versions
 
 Verified with this repo (see Results):
 
-- OpenZFS master at `bab43fb11144d3fd0085bcf758ee7444e7a9ad79` (2026-12-11),
-  earlier also at `d77312f928e722b38e16ad882f312bfee40ddbe2` (2026-12-10)
+- OpenZFS master at `47e36ce1d587e8048b2a0596c4c95e95a932c99d` (2026-12-12)
 - zfs-2.4-release at `443d76f01410fe4e9365039b6950292a6a1d6119` (tag zfs-2.4.5)
 
 both on Linux 7.3.8 (nixpkgs). By reading the code, not tested here:
@@ -199,10 +180,10 @@ What the write does with that `EIO` depends on `dn_maxblkid`:
 - While the dnode still covers B (`dn_maxblkid >= B`: a truncate to 128K
   keeps it, as does a hole punch), `dmu_tx_count_write()` pre-reads the
   partial block (`DB_RF_CANFAIL`) and the write fails with `EIO`.
-- A free of the whole file (truncate to 0) sets `dn_maxblkid` to 0 and the
-  pre-read is skipped.
-  `dmu_buf_will_dirty()` ignores the `EIO`, `dbuf_dirty()` adds a record
-  without data, and the copy goes to `db_data == NULL`.
+- On zfs-2.4, a free of the whole file (truncate to 0) sets `dn_maxblkid`
+  to 0 and the pre-read is skipped. `dmu_buf_will_dirty()` ignores the
+  `EIO`, `dbuf_dirty()` adds a record without data, and the copy goes to
+  `db_data == NULL`. On master this write fails with `EIO` as well.
 
 `sed ... > file` produces exactly this: `O_TRUNC`, then 8K writes; its
 first write into block 1 (offset 131072) is the one that crashes.
@@ -224,9 +205,7 @@ comment:
  		    db->db_state == DB_EVICTING) {
  			ASSERT0P(db->db.db_data);
 +			if (dropped && db->db_state == DB_NOFILL) {
-+				ASSERT(list_is_empty(&db->db_dirty_records) ||
-+				    ((dbuf_dirty_record_t *)list_head(
-+				    &db->db_dirty_records))->dr_txg < txg);
++				ASSERT0P(dbuf_find_dirty_eq(db, txg));
 +				db->db_state = DB_UNCACHED;
 +				DTRACE_SET_STATE(db, "freed a cloned block");
 +			}
@@ -237,15 +216,24 @@ comment:
 That state is not new: `dbuf_free_range()` -> `dbuf_fix_old_data()` leaves
 a CACHED dbuf held only by older dirty records in it, and
 `dmu_buf_will_fill_flags()` / `dbuf_assign_arcbuf()` already turn a NOFILL
-dbuf into UNCACHED after undirtying the clone. If the head record is an
-older clone (clone in N-1, truncate in N), `dbuf_is_hole()` uses
-`dnode_block_freed_after()` and also sees the txg-N free.
+dbuf into UNCACHED after undirtying the clone. If the head record left
+is an older clone (clone in N-1, clone again in N, free in N), the read
+of the UNCACHED dbuf also returns zeros: `dbuf_is_hole()` uses
+`dnode_block_freed_after()` and sees the txg-N free.
+
+The change keeps a NOFILL dbuf out of the window in
+`dmu_buf_will_clone_or_dio()`, but like `dmu_brt_clone()` and the Direct
+I/O write path it relies on frees of a block being range-locked against
+a clone or Direct I/O write of it: those expect their record to stay at
+the head after `dbuf_dirty()`.
 
 Open upstream PR [#20013](https://github.com/openzfs/zfs/pull/20013)
-(FreeBSD-tested) makes the same change with a narrower condition (only
-when the dropped record was a clone and the new head is not one); this
-patch also covers a receive's embedded or redacted block, adds the
-truncate-to-0 NULL-copy case and a Linux test.
+(FreeBSD-tested) fixes the same bug with a narrower condition: only
+when the dropped record was a clone and the new head is not one. The two
+differ only over an older clone (both read zeros; the test's `clone_both`
+variant) and for a receive's embedded or redacted block (this patch
+converts it too; by code reading only). This repo's test adds the
+partial-write, truncate-to-0 and hole-punch cases.
 
 ## Bug 2: two writers of a cloned block
 
@@ -264,12 +252,6 @@ and fixed in open PR [#19813](https://github.com/openzfs/zfs/pull/19813)
 by Will Rouesnel: `dbuf_redirty()` turns the clone record into a regular
 one in place under `db_mtx`, so the block stays dirty throughout. Patches
 0002 and 0003 are that PR, unchanged but for the test-list context.
-
-This repo first had its own patch (undirty only if the record is still
-the clone's). It stops the double add but leaves the undirty-to-dirty
-window: with it, #19813's test (clones into a new file, so the block is a
-hole underneath) panics a debug build with `VERIFY0(buf[i])` in
-`dbuf_verify()`; with #19813 it passes. That patch was dropped.
 
 ## Reproducing
 
@@ -325,7 +307,7 @@ Nix store. `nix develop` gives `just` and `shellcheck`.
 
 ## The patches
 
-`patches/master/` (on `bab43fb1`) and `patches/zfs-2.4/` (on `443d76f0`),
+`patches/master/` (on `47e36ce1`) and `patches/zfs-2.4/` (on `443d76f0`),
 `git am`-clean on their base; the code changes are identical, the 2.4
 series differs only in the runfile and Makefile.am context.
 
@@ -347,7 +329,7 @@ series differs only in the runfile and Makefile.am context.
 | `vm/run.sh` | host side: boot, log, verdict |
 | `vm/zts.sh` | runs ZTS tests with test-runner inside the guest |
 | `doc/bugs.svg` | the figure above |
-| `hyp/` | review findings as [hyp](https://github.com/eisbaw/hyp) records (`hyp status`, `hyp web`): a six-model review of the first patch series, what each finding led to, the VM logs |
+| `hyp/` | review findings as [hyp](https://github.com/eisbaw/hyp) records (`hyp status`, `hyp web`): open hypotheses about the patches, and the evidence for closed ones |
 
 ## Limits
 
@@ -356,12 +338,8 @@ series differs only in the runfile and Makefile.am context.
   passwordless sudo; `vm/zts.sh` sets the same environment.
 - `block_cloning_concurrent_write` (PR #19813) makes the bug-2 race
   likely, not certain.
-- Stress ran 1 h per mix and branch with 4 vCPUs, with the first patch
-  series, not the current one; the unfixed code failed within seconds in
-  the same setup. The stress mixes stop at the first failed sed, so they
-  do not tell whether master would also reach the NULL copy under load.
-- The ZTS groups ran once, on master with debug on; zfs-2.4 ran only the
-  two tests of the patches and `repro`.
+- The stress mixes stop at the first failed sed, so they do not tell
+  whether master would also reach the NULL copy under load.
 - Not addressed: `dmu_buf_will_dirty_flags()` still ignores `dbuf_read()`
   errors; a NOFILL dbuf reached by some other path would still copy to
   NULL. A possible follow-up is to turn the level-0 state ASSERT at the

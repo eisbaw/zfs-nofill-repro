@@ -5,9 +5,9 @@
   # flake.lock; OpenZFS by commit, as plain source trees.
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/4d32be5ef474bfdd57d7074c70e61e1f029b62af";
-    # master as of 2026-12-11
+    # master as of 2026-12-12
     zfs-master = {
-      url = "github:openzfs/zfs/bab43fb11144d3fd0085bcf758ee7444e7a9ad79";
+      url = "github:openzfs/zfs/47e36ce1d587e8048b2a0596c4c95e95a932c99d";
       flake = false;
     };
     # zfs-2.4-release, tag zfs-2.4.5

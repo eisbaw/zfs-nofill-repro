@@ -17,6 +17,9 @@ say() { printf 'nofill-vm: %s\n' "$*"; }
 off() {
     say "power off: $*"
     sync
+    # Let the tty drain to the serial port first: the kernel's own
+    # power-off lines otherwise land inside the verdict line.
+    sleep 1
     echo o > /proc/sysrq-trigger
     while :; do sleep 3600; done
 }

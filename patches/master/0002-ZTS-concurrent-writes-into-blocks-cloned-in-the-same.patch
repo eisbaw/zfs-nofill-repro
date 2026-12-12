@@ -1,4 +1,4 @@
-From de6dd1b7de92d109c387a11ddf2f66a3ee4d3dd4 Mon Sep 17 00:00:00 2001
+From 418d50ee11906d44fa539d2661a81be7be8e7af6 Mon Sep 17 00:00:00 2001
 From: Will Rouesnel <wrouesnel@wrouesnel.com>
 Date: Sat, 7 Nov 2026 18:09:49 +1100
 Subject: [PATCH 2/3] ZTS: concurrent writes into blocks cloned in the same txg
@@ -22,10 +22,10 @@ Signed-off-by: Will Rouesnel <wrouesnel@wrouesnel.com>
  create mode 100755 tests/zfs-tests/tests/functional/block_cloning/block_cloning_concurrent_write.ksh
 
 diff --git a/tests/runfiles/common.run b/tests/runfiles/common.run
-index b52b9ff59..d34a3c504 100644
+index 5ed2c366b..0629f7ccd 100644
 --- a/tests/runfiles/common.run
 +++ b/tests/runfiles/common.run
-@@ -99,7 +99,7 @@ tests = ['block_cloning_clone_mmap_cached',
+@@ -101,7 +101,7 @@ tests = ['block_cloning_clone_mmap_cached',
      'block_cloning_rlimit_fsize', 'block_cloning_large_offset',
      'block_cloning_after_device_removal',
      'block_cloning_after_trunc', 'block_cloning_resilver_free',
@@ -35,10 +35,10 @@ index b52b9ff59..d34a3c504 100644
  
  [tests/functional/bootfs]
 diff --git a/tests/zfs-tests/tests/Makefile.am b/tests/zfs-tests/tests/Makefile.am
-index 0a40620ca..a621f2f7a 100644
+index 533b60537..be5713b85 100644
 --- a/tests/zfs-tests/tests/Makefile.am
 +++ b/tests/zfs-tests/tests/Makefile.am
-@@ -601,6 +601,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
+@@ -603,6 +603,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
  	functional/block_cloning/block_cloning_after_device_removal.ksh \
  	functional/block_cloning/block_cloning_after_trunc.ksh \
  	functional/block_cloning/block_cloning_clone_trunc_write.ksh \

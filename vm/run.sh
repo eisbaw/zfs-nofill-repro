@@ -86,7 +86,8 @@ if grep -aqE "$kernel_bug" "$log"; then
     echo "nofill-run: $NOFILL_NAME $mode: FAIL (kernel)"
     exit 1
 fi
-verdict=$(grep -aoE 'nofill-(repro|stress|zts): (PASS|FAIL|INCONCLUSIVE)' "$log" | tail -1 | tr -d '\r')
+# No match must give "no verdict", not an errexit that reads as FAIL.
+verdict=$(grep -aoE 'nofill-(repro|stress|zts): (PASS|FAIL|INCONCLUSIVE)' "$log" | tail -1 | tr -d '\r' || true)
 case $verdict in
 *PASS) echo "nofill-run: $NOFILL_NAME $mode: PASS"; exit 0 ;;
 *FAIL) echo "nofill-run: $NOFILL_NAME $mode: FAIL"; exit 1 ;;
