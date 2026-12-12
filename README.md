@@ -63,12 +63,21 @@ Linux 7.3.8 from nixpkgs (`CONFIG_HARDENED_USERCOPY=y`,
 zfs-2.4.5); "after" = the three patches in `patches/`, "after-debug" the
 same with `--enable-debug` (ZFS assertions on).
 
-| run | master before | master after, after-debug |
-|---|---|---|
-| `repro -c -n 3` | FAIL: EIO in all 6 rounds, truncate to 128K and to 0 | PASS |
-| `zts block_cloning_clone_trunc_write` | FAIL (EIO) | PASS each |
-| the same, with patch 0001 alone (no #19813) | | PASS each |
-| `zts block_cloning_concurrent_write` (PR #19813) | not yet run (zfs-2.4.5: `list_add double add` BUG) | PASS each |
+| run | before | after | after-debug |
+|---|---|---|---|
+| `repro -c -n 3`, master | FAIL: EIO in all 6 rounds, truncate to 128K and to 0 | PASS | PASS |
+| `repro -c -n 3`, zfs-2.4.5 | FAIL: EIO, then usercopy BUG at the first truncate to 0 | PASS | |
+| `zts block_cloning_clone_trunc_write`, master | FAIL (EIO) | PASS | PASS |
+| the same, patch 0001 alone (no #19813), master | | PASS | PASS |
+| its truncate-to-0 variant alone, master | FAIL (EIO) | | |
+| `zts block_cloning_clone_trunc_write`, zfs-2.4.5 | FAIL (EIO) | PASS | PASS |
+| `zts block_cloning_concurrent_write` (PR #19813), master and zfs-2.4.5 | `list_add double add` BUG | PASS | PASS |
+| `stress 600` both mixes, master and zfs-2.4.5 | FAIL: sed EIO after 6 to 11 s | | |
+| ZTS groups (below), master | | | PASS: 160 tests, 2 skipped (io_uring, libaio) |
+
+The ZTS groups are block_cloning, bclone, cp_files, direct, truncate,
+mmap, fallocate, io, dedup and arc; that run had the patches before their
+last test and comment changes, with the same code.
 
 On master the truncate-to-0 case ends in EIO rather than the usercopy
 BUG of zfs-2.4. Master's `zfs_uiomove_iter()` skips the hardened
@@ -77,10 +86,14 @@ happen there, fault, and leave the retried write to fail its pre-read
 with EIO; this was not traced. It is the same bug (a NOFILL dbuf
 without its clone record), and the patch fixes both.
 
-Not yet run with these patches: the ZTS groups block_cloning, bclone,
-cp_files, direct, truncate, mmap, fallocate, io, dedup and arc on a debug
-build, zfs-2.4 (before and after), the stress runs and
-`scripts/zloop.sh`. `make checkstyle` passes on patch 0001.
+Running: the 1 h stress runs with the patches, both mixes on master and
+zfs-2.4. Not run with these patches: `scripts/zloop.sh`. `make
+checkstyle` passes on patch 0001.
+
+The hole-punch variant of the test has not lined up on an unpatched
+kernel: in 6 tries txg N-1 had always finished syncing before the write
+(with the patches, 2 of 3 tries line up). Why is not known yet, so that
+variant has not shown the bug.
 
 `block_cloning_clone_trunc_write` fails deterministically without the
 fix. Each of its runs counts only if the txgs lined up (txg N-1 still

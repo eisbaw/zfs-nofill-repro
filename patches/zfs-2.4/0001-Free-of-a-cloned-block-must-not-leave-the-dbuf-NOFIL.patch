@@ -1,4 +1,4 @@
-From cc1b234c7b8a6ec029dd00784c10b43f12036a18 Mon Sep 17 00:00:00 2001
+From b7cdd4a1955f834830a48b6bf77cab832b0bb024 Mon Sep 17 00:00:00 2001
 From: Mark Ruvald Pedersen <wabsie@gmail.com>
 Date: Fri, 11 Dec 2026 10:48:49 +0100
 Subject: [PATCH 1/3] Free of a cloned block must not leave the dbuf NOFILL
@@ -58,11 +58,12 @@ dbuf_dirty(); like them, this relies on frees of a block being
 range-locked against a clone or Direct I/O write of it.
 
 The new ZTS test block_cloning_clone_trunc_write runs the sequence
-deterministically, holding txg N-1 in sync with a zinject I/O delay,
-and repeats a run whose txgs did not line up. Its truncate-to-128K,
-truncate-to-0 and hole-punch variants fail without the fix; the
-full-block-write and clone-in-N-1 variants pass either way and cover
-the neighbouring paths.
+deterministically, holding txg N-1 in sync with a zinject I/O delay, and
+repeats a run whose txgs did not line up. Its truncate-to-128K and
+truncate-to-0 variants fail without the fix (EIO). The full-block-write,
+clone-in-N-1 and clone-in-N-1-and-N variants pass either way and cover
+the neighbouring paths; the hole-punch variant checks reads and a write
+after a punch.
 
 Assisted-by: Claude Code:claude-opus-5-5
 Signed-off-by: Mark Ruvald Pedersen <wabsie@gmail.com>
