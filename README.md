@@ -73,6 +73,9 @@ same with `--enable-debug` (ZFS assertions on, including the new one in
 
 The `zts tags` run covers the official runfiles' groups block_cloning,
 bclone, cp_files, direct, truncate, mmap, fallocate, io, dedup and arc.
+`scripts/zloop.sh` (ztest with the patched libzpool, debug) ran 1 h with
+OpenZFS CI's options: 0 crashes. `make checkstyle` and the commit checks
+pass on each patch, and each builds on its own.
 
 Results of the first version of the patches (this repo's own bug-2
 patch, and a bug-1 patch that converted every NOFILL dbuf in a freed
