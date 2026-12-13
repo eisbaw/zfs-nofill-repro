@@ -86,8 +86,11 @@ happen there, fault, and leave the retried write to fail its pre-read
 with EIO; this was not traced. It is the same bug (a NOFILL dbuf
 without its clone record), and the patch fixes both.
 
-Running: the 1 h stress runs with the patches, both mixes on master and
-zfs-2.4. Not run with these patches: `scripts/zloop.sh`. `make
+With the patches, `stress 3600 clone` on master ran 3180 s without a
+failed write (1.07M clones, 159k sed runs) before the host ran low on
+memory and the run was stopped. Not run with these patches: the other
+1 h stress runs (copyrange on master, both mixes on zfs-2.4) and
+`scripts/zloop.sh`. `make
 checkstyle` passes on patch 0001.
 
 The hole-punch variant of the test has not lined up on an unpatched
