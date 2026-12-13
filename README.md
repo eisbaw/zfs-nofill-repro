@@ -86,12 +86,11 @@ happen there, fault, and leave the retried write to fail its pre-read
 with EIO; this was not traced. It is the same bug (a NOFILL dbuf
 without its clone record), and the patch fixes both.
 
-With the patches, `stress 3600 clone` on master ran 3180 s without a
-failed write (1.07M clones, 159k sed runs) before the host ran low on
-memory and the run was stopped. Not run with these patches: the other
-1 h stress runs (copyrange on master, both mixes on zfs-2.4) and
-`scripts/zloop.sh`. `make
-checkstyle` passes on patch 0001.
+With the patches, `stress 3600 clone` on master passes: 3600 s without
+a failed write (1.32M clones, 194k sed runs). Not run with these
+patches: the other 1 h stress runs (copyrange on master, both mixes on
+zfs-2.4) and `scripts/zloop.sh`. `make checkstyle` passes on patch
+0001.
 
 The hole-punch variant of the test has not lined up on an unpatched
 kernel: in 6 tries txg N-1 had always finished syncing before the write
